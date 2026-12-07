@@ -33,12 +33,18 @@ from mandiplan.geometry.plate_fit import (
 from mandiplan.plate_assets import (
     PlateAssetError,
     asset_by_id,
+    assets_by_ref,
     assets_in_family,
     best_asset_for,
     families,
     load_asset_mesh,
     load_assets,
+    marked_ends,
+    same_both_ways,
 )
+
+#: KLS Martin 50-794-20-09, photographed in hand.
+RECON_20 = "levelone-reconstruction-plate-2-7-3-straight-n-0-20h"
 
 
 @pytest.fixture(scope="module")
@@ -255,6 +261,71 @@ def test_published_dimensions_are_what_is_built(catalogue):
         assert asset.dimension_sources, asset.id
 
 
+def test_the_photographed_plate_is_marked_where_the_plate_in_hand_is():
+    """50-794-20-09 is marked L over the bridge between holes 3 and 4, 3.0 between holes 10
+    and 11 and R between 17 and 18, on its outer face, reading along it with the L to the
+    left. So its L is at its first hole's end, and turned end for end it lies the same."""
+    from mandiplan.render.instructions_pdf import _mark_centre
+
+    asset = asset_by_id(RECON_20)
+    x = np.asarray(asset.hole_centres_mm)[:, 0]
+    marks = {m["text"]: m for m in asset.marking}
+    assert sorted(marks) == ["3.0", "L", "R"]
+    for text, bridge in (("L", 2), ("3.0", 9), ("R", 16)):
+        mark = marks[text]
+        cx, cy = _mark_centre(mark)
+        assert cx == pytest.approx(0.5 * (x[bridge] + x[bridge + 1]), abs=0.05), text
+        assert cy == pytest.approx(0.0, abs=0.05), text
+        assert mark["along"] == [1.0, 0.0, 0.0] and mark["outward"] == [0.0, 0.0, 1.0]
+        assert mark["origin"][2] == pytest.approx(0.5 * asset.thickness_mm)
+    assert marks["L"]["height_mm"] > 3.5 and marks["3.0"]["height_mm"] < 2.0
+    assert marked_ends(asset) == "L first" and same_both_ways(asset)
+    angled = asset_by_id("levelone-reconstruction-plate-2-7-3-angled-n-n-60-8h")
+    assert marked_ends(angled) is None and not same_both_ways(angled)
+    # Only the plate photographed carries marks; its shorter lengths are not guessed at.
+    assert not asset_by_id("levelone-reconstruction-plate-2-7-3-straight-n-0-12h").marking
+
+
+def test_the_photographed_plate_is_grooved_under_its_bridges_and_falls_away_at_its_lobes():
+    """The bone face has a groove right across each bridge; the outer face is flat over a
+    band as wide as the waist, each lobe falling away from it to its rim."""
+    asset = asset_by_id(RECON_20)
+    mesh = load_asset_mesh(asset)
+    p = mesh.points
+    half = 0.5 * asset.thickness_mm
+    x = np.asarray(asset.hole_centres_mm)[:, 0]
+    assert asset.bone_groove_depth_mm == pytest.approx(0.4) and asset.bone_groove_length_mm == pytest.approx(2.4)
+    assert asset.bridge_width_mm == pytest.approx(4.89, abs=0.01)
+    assert asset.bridge_thickness_mm == pytest.approx(asset.thickness_mm - 0.4)
+    for bridge in range(len(x) - 1):
+        middle = 0.5 * (x[bridge] + x[bridge + 1])
+        under = p[(np.abs(p[:, 0] - middle) < 0.2) & (np.abs(p[:, 1]) < 2.0) & (p[:, 2] < 0.0)]
+        assert under[:, 2].min() == pytest.approx(-half + 0.4, abs=0.03), bridge
+    # Under the lobes, either side of each hole, the bone face is untouched.
+    lobes = p[(np.min(np.abs(p[:, 0, None] - x[None, :]), axis=1) < 2.2) & (p[:, 2] < 0.0)]
+    assert lobes[:, 2].min() == pytest.approx(-half, abs=1e-6)
+    band = p[(np.abs(p[:, 1]) < 2.3) & (p[:, 2] > 0.0)]
+    assert band[:, 2].max() == pytest.approx(half, abs=1e-6)
+    rims = p[(np.abs(p[:, 1]) > 3.7) & (p[:, 2] > 0.0)]
+    assert rims[:, 2].max() < half - 0.35
+    # Still 3.0 mm through, where it is not grooved or falling away.
+    assert mesh.extent_mm[2] == pytest.approx(asset.thickness_mm, abs=1e-3)
+
+
+def test_a_plate_is_found_by_the_number_on_its_packet():
+    asset = asset_by_id(RECON_20)
+    assert asset.ref == "50-794-20-09" and "REF 50-794-20-09" in asset.summary_lines()
+    for typed in ("50-794-20-09", " 50 794 20 09 ", "50794-2009", "50.794.20.09"):
+        assert [a.id for a in assets_by_ref(typed)] == [RECON_20], typed
+    lengths = assets_by_ref("50-794")
+    assert RECON_20 in [a.id for a in lengths] and all(a.ref.startswith("50-794") for a in lengths)
+    assert assets_by_ref("99-999-99-99") == [] and assets_by_ref("") == []
+    # Every KLS Martin plate modelled has its maker's number.
+    for item in load_assets():
+        if item.brand == "KLS Martin LevelOne":
+            assert item.ref.endswith("-09"), item.id
+
+
 def test_miniplates_and_primary_plates_are_not_load_bearing(catalogue):
     thin = ("levelone-miniplate", "levelone-fracture-plate", "levelone-primary-reconstruction", "medartis-")
     for asset in catalogue:
@@ -289,8 +360,10 @@ def test_hole_centres_are_a_pitch_apart(catalogue):
         if asset.brand == "Medartis MODUS 2":
             assert np.all(np.min(np.abs(flat[:, None] - np.array([9.0, 12.0, 18.0])), axis=1) < 1e-6), asset.id
         # Preformed plates measure a chord across each pitch of arc, so the
-        # straight-line spacing is a shade under the flat one.
-        assert np.all(spacing <= flat + 1e-6), asset.id
+        # straight-line spacing is a shade under the flat one. Holes land on
+        # their stations exactly, so the only slack is the stored centres'
+        # rounding to a micron in each axis.
+        assert np.all(spacing <= flat + 1e-5), asset.id
         assert np.all(spacing > flat * 0.99), asset.id
 
 

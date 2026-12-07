@@ -1195,6 +1195,107 @@ def test_choosing_a_plate_is_all_it_takes(window):
         assert np.linalg.norm(point - centre) < 5.0
 
 
+PLATE_IN_HAND = "levelone-reconstruction-plate-2-7-3-straight-n-0-20h"
+
+
+def test_the_plate_in_hand_is_found_by_its_ref_and_lies_l_end_left(window):
+    """Asked for: the plate on the bench, KLS Martin 50-794-20-09, added 1:1. It is found by
+    the number on its packet, and it goes on with the end marked L on the patient's left."""
+    session = _fresh_plate_session(window)
+    panel = window.plate_panel
+    was = session.plate_asset.id if session.plate_asset is not None else None
+    course = session.plate_course
+    try:
+        panel.ref_search.setText("50-794-20-09")
+        panel._on_ref_search()
+        assert session.plate_asset.id == PLATE_IN_HAND and session.plate_length_chosen
+        assert "REF 50-794-20-09" in panel.ref_search.toolTip()
+        assert any("REF 50-794-20-09" in line for line in session.plate_asset.summary_lines())
+        # It is placed as soon as it is found, its hole 1 end towards the patient's left
+        # (+x): the end its L is stamped at, as the plate in hand is.
+        placement = session.plate_placement
+        assert session.plate_auto and placement is not None
+        assert float(placement.points[0][0]) > float(placement.points[-1][0])
+        # Cut shorter, it still goes on that way round. Centred on the resection neither
+        # end is held anywhere, so the holes kept are the L end's, with the L on them.
+        session.set_plate_course("centred")
+        session.set_retained_holes(10)
+        placement = session.plate_placement
+        assert session.active_plate_asset.hole_count == 10 and placement is not None
+        assert session.first_kept_hole == 0
+        assert float(placement.points[0][0]) > float(placement.points[-1][0])
+        # From the condylar neck, too, whichever end the plate's own end is kept at.
+        session.set_plate_course("neck")
+        placement = session.plate_placement
+        assert session.active_plate_asset.hole_count == 10 and placement is not None
+        assert float(placement.points[0][0]) > float(placement.points[-1][0])
+        # Part of a number lists what it could be; a number not in the library says so.
+        panel.ref_search.setText("50-794")
+        panel._on_ref_search()
+        assert session.plate_asset.id == PLATE_IN_HAND and "Type more" in panel.ref_search.toolTip()
+        panel.ref_search.setText("99-999-99")
+        panel._on_ref_search()
+        assert "No plate" in panel.ref_search.toolTip()
+    finally:
+        panel.ref_search.clear()
+        session.set_plate_course(course)
+        if was is not None:
+            session.set_plate_asset(was)
+
+
+def test_the_bend_keys_come_with_a_written_guide_beside_them(window, tmp_path, monkeypatch):
+    """Asked for: the keys' numbers were confusing, so the export writes a guide in words
+    beside them: what each piece is, in what order, with the plate drawn at full size."""
+    from PyQt6.QtPdf import QPdfDocument
+
+    from mandiplan.bending_instructions import build_instructions
+    from mandiplan.geometry import bending_guide as guide_module
+    from mandiplan.geometry.bending_guide import KeyStrength
+    from mandiplan.ui.print_setup import KeysPrinterDialog
+
+    def quick(guide, key, step=None):
+        # The finite elements stood in for: this is about the files, not the resin.
+        if key.check or getattr(key.parts[0], "lever_floor", None) is not None:
+            return None
+        return KeyStrength(12.0, 20.0, "inner", 24.0, 25.0, guide.strength_mpa(), np.zeros(3))
+
+    session = _fresh_plate_session(window)
+    was = session.plate_asset.id if session.plate_asset is not None else None
+    messages: list[str] = []
+    monkeypatch.setattr(guide_module, "key_strength", quick)
+    monkeypatch.setattr(KeysPrinterDialog, "exec", lambda self: 1)
+    monkeypatch.setattr(window, "_save_path", lambda *a: str(tmp_path / "keys.stl"))
+    monkeypatch.setattr(window, "show_message", messages.append)
+    try:
+        session.set_plate_asset(PLATE_IN_HAND)
+        session.set_retained_holes(10)
+        guide = session.bending_guide()
+        assert guide is not None and guide.keys
+        window.export_bending_guide()
+        written = tmp_path / "keys-instructions.pdf"
+        assert written.exists() and (tmp_path / "keys.stl").exists()
+        assert written.name in messages[-1]
+        document = QPdfDocument(None)
+        document.load(str(written))
+        text = "\n".join(document.getAllText(page).text() for page in range(document.pageCount()))
+        document.close()
+        assert "REF 50-794-20-09" in text
+        assert "keys.stl" in text and "keys-fit-test.stl" in text
+        # Every piece is a step of its own, the plate cut first and tried on the jaw last,
+        # and the steps come in the PDF in that order.
+        planned = build_instructions(guide, session.active_plate_asset, session.plate_asset, session.first_kept_hole)
+        pieces = [step.piece for step in planned.steps if step.key_index is not None]
+        assert sorted(pieces) == sorted(key.name for key in guide.keys)
+        assert planned.steps[0].kind == "cut" and planned.steps[-1].title == "Try it on the printed jaw"
+        body = text[text.find("The steps"):]
+        at = [body.find(step.title) for step in planned.steps]
+        assert all(place >= 0 for place in at) and at == sorted(at)
+        assert DISCLAIMER.split(".")[0] in text
+    finally:
+        if was is not None:
+            session.set_plate_asset(was)
+
+
 def test_drawing_by_hand_takes_over_from_the_automatic_plate(window):
     session = _fresh_plate_session(window)
     session.set_plate_asset("levelone-reconstruction-plate-2-7-3-straight-n-0-12h", length_chosen=True)

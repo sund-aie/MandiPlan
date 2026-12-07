@@ -980,13 +980,41 @@ class MainWindow(QMainWindow):
             stl, table = write_bending_guide(
                 path, guide, asset, bed=setup.choice.build_mm(), printer_name=setup.choice.printer.currentText()
             )
+            written = self._write_instructions(stl, table, guide, asset)
         except (ValueError, OSError) as error:
             self.show_message(f"Could not export the guide: {error}")
             return
         finally:
             self.set_busy(False)
         self.session.note_export("bending guide")
-        self.show_message(f"Bend keys written to {stl}; the order and what to do with each in {table.name}")
+        if written is None:
+            self.show_message(
+                f"Bend keys written to {stl}. The written guide could not be made, so the order and what to do "
+                f"with each piece are in {table.name}"
+            )
+        else:
+            self.show_message(
+                f"Bend keys written to {stl}. What to do with each piece, in order, with the plate at full size: "
+                f"{written.name}. The figures: {table.name}"
+            )
+
+    def _write_instructions(self, stl, table, guide, asset):
+        """The written guide beside the keys, ``<keys>-instructions.pdf``; None if it could
+        not be written, the keys and their table standing without it."""
+        from ..exporting import write_bending_instructions
+
+        session = self.session
+        cache: dict = {}
+        try:
+            return write_bending_instructions(
+                stl.with_name(f"{stl.stem}-instructions.pdf"), guide, asset, session.plate_asset,
+                session.first_kept_hole,
+                scene=lambda key, done: session.guide_scene(guide, key, done, cache),
+                files={"keys": stl.name, "fit_test": f"{stl.stem}-fit-test.stl", "folder": f"{stl.stem}-keys",
+                       "table": table.name},
+            )
+        except (OSError, RuntimeError, ValueError):
+            return None
 
     def export_plate_stl(self) -> None:
         """Export the fitted plate: the real asset mesh, as displayed."""

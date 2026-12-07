@@ -221,14 +221,19 @@ def fair_plate_path(points, normals, step_mm: float = 0.5, smoothing_mm: float =
         curve = ArchCurve(points)
     except ValueError:
         return points, normals
-    samples = curve.resample(step_mm)
+    # Evenly from end to end, about ``step_mm`` apart: a grid laid from the first click
+    # stops short of the last, so the same path drawn the other way would end elsewhere.
+    gaps = max(int(round(curve.length_mm / step_mm)), 1)
+    stations = np.linspace(0.0, curve.length_mm, gaps + 1)
+    sampled, _ = curve.sample_at(stations)
+    step = curve.length_mm / gaps
     at_clicks = np.array([curve.arc_position_of(p) for p in points])
     order = np.argsort(at_clicks)
     dense_normals = np.column_stack(
-        [np.interp(samples.s, at_clicks[order], normals[order, c]) for c in range(3)]
+        [np.interp(stations, at_clicks[order], normals[order, c]) for c in range(3)]
     )
-    path = _smooth_along(samples.points, smoothing_mm / step_mm)
-    dense_normals = _smooth_along(dense_normals, smoothing_mm / step_mm)
+    path = _smooth_along(sampled, smoothing_mm / step)
+    dense_normals = _smooth_along(dense_normals, smoothing_mm / step)
     dense_normals /= np.maximum(np.linalg.norm(dense_normals, axis=1, keepdims=True), 1e-12)
     return path, dense_normals
 

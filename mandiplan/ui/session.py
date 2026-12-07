@@ -69,6 +69,7 @@ from ..geometry.plate_fit import (
 from ..materials import Alloy, alloy_by_id
 from ..plate_assets import (
     PlateAsset, asset_by_id, assets_in_family, default_asset, hole_length_mm, load_asset_mesh, load_assets,
+    marked_ends, same_both_ways,
 )
 from ..geometry.resection import (
     CutPlane,
@@ -1576,8 +1577,36 @@ class Session(QObject):
             if not quiet:
                 self.message.emit("This plate could not be placed along this jaw.")
             return False
+        turned = self._marked_end_to_its_side(route, asset, placement)
+        if turned is not None:
+            if course is None:
+                # Neither end is held anywhere: the same holes are kept, the other way
+                # round, so the marks on the part kept are the ones the plan keeps.
+                placement = turned
+            else:
+                # The plate's own end stays at the neck and the cut end past the far cut:
+                # the holes kept are counted from the stock's other end.
+                first = self._trim_first if self._trimmed_stock else 0
+                if self._cut_stock(asset, asset.hole_count - first - active.hole_count, active.hole_count):
+                    placement, active = turned, self.active_plate_asset
         self._adopt_placement(route, placement, notes, active)
         return True
+
+    def _marked_end_to_its_side(self, route, asset, placement):
+        """The placement turned end for end if the plate is marked L at one end and R at
+        the other and its L end would lie on the patient's right; else None. Only a plate
+        that is the same both ways round, straight and evenly spaced, is turned, so it lies
+        exactly as before, its holes counted from the other end."""
+        from ..geometry.auto_plate import end_for_end
+
+        ends = marked_ends(asset)
+        if ends is None or len(placement.points) < 2 or not same_both_ways(asset):
+            return None
+        # Patient space has the patient's left along +x.
+        first_on_left = float(placement.points[0][0]) > float(placement.points[-1][0])
+        if first_on_left == (ends == "L first"):
+            return None
+        return end_for_end(route, placement)
 
     def _adopt_placement(self, route, placement, notes, active) -> None:
         self.plate_route = route
@@ -1957,6 +1986,11 @@ class Session(QObject):
         """Selected stock after the distal cut, or the intact selected plate."""
         return self._trimmed_stock[0] if self._trimmed_stock else self.plate_asset
 
+    @property
+    def first_kept_hole(self) -> int:
+        """The first hole of the stock that is kept, from 0: where the plate as cut starts."""
+        return self._trim_first if self._trimmed_stock else 0
+
     def set_retained_holes(self, count: int) -> None:
         """How many holes of the stock stay, as the operator says: this overrides the
         automatic cut until another plate is chosen."""
@@ -2236,6 +2270,10 @@ class Session(QObject):
             head=self.guide_head,
             resin=self.guide_resin(),
             sterilisation=self.guide_sterilisation,
+            bridge_section=(
+                (asset.bridge_width_mm, asset.bridge_thickness_mm, 0.5 * (alloy.yield_mpa + alloy.ultimate_mpa))
+                if asset.bridge_width_mm > 0.0 else None
+            ),
         )
 
     # -- rehearsing the bends on the keys ----------------------------------
@@ -2288,14 +2326,20 @@ class Session(QObject):
         """``(key mesh or None, head mesh or None, plate points, plate triangles)`` now."""
         if self._guide is None:
             return None
-        from ..render.bending_guide_mesh import key_polydata, tool_polydata
-
-        guide = self._guide
-        asset = self.active_plate_asset
-        mesh = self._trimmed_stock[1] if self._trimmed_stock else load_asset_mesh(asset)
         last = self.guide_step == len(self._guide_steps) - 1
         key = self._guide_steps[self.guide_step].key
-        centres, axes = guide.stage(key, done=key is None and last)
+        return self.guide_scene(self._guide, key, done=key is None and last, cache=self._guide_mesh)
+
+    def guide_scene(self, guide, key=None, done: bool = False, cache: dict | None = None):
+        """One step of ``guide`` as the rehearsal draws it: ``(key mesh or None, head mesh
+        or None, plate points, plate triangles)``, in ``key``'s frame at its stop; with no
+        key, the plate fresh, or with every bend made if ``done``. The key's and head's
+        meshes are kept in ``cache`` by key number, if given."""
+        from ..render.bending_guide_mesh import key_polydata, tool_polydata
+
+        asset = self.active_plate_asset
+        mesh = self._trimmed_stock[1] if self._trimmed_stock else load_asset_mesh(asset)
+        centres, axes = guide.stage(key, done=done)
         plate = bend_to_path(
             mesh.points,
             mesh.triangles,
@@ -2309,9 +2353,10 @@ class Session(QObject):
         )
         if key is None:
             return None, None, plate.points, plate.triangles
-        if key.number not in self._guide_mesh:
-            self._guide_mesh[key.number] = (key_polydata(key, preview=True), tool_polydata(guide, key))
-        solid, head = self._guide_mesh[key.number]
+        cache = {} if cache is None else cache
+        if key.number not in cache:
+            cache[key.number] = (key_polydata(key, preview=True), tool_polydata(guide, key))
+        solid, head = cache[key.number]
         return solid, head, plate.points, plate.triangles
 
     def plate_alloy(self) -> Alloy:

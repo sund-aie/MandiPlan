@@ -129,7 +129,9 @@ DePuy Synthes MatrixMANDIBLE's "shown actual size" drawings are each fitted to t
 column. Measure a plate in hand to add it.
 
 In step 5 the plate is chosen as **Brand**, then **Plate** (its shape), then
-**Length** (its hole count). Plates modelled on a manufacturer's range are
+**Length** (its hole count), or found by the number on its packet: type a KLS Martin
+REF such as `50-794-20-09` into **Find by REF** and press Enter. The start of one lists
+the plates it could be. Plates modelled on a manufacturer's range are
 listed under that brand and drawn in their own colour; their badge says where
 their dimensions came from:
 
@@ -146,6 +148,19 @@ perspective, so a flat drawing does not give their shape), the branched
 12-hole miniplates, two curved miniplates whose drawn hole count does not
 match their article number, and the temporary condylar attachments. The seat
 diameter of every KLS plate is estimated from its bore.
+
+**The plate on the bench: reconstruction plate 2.7, straight, 3.0 mm profile,
+REF 50-794-20-09.** Its outline, pitch (7.955 mm), holes (2.92 mm) and thickness are the
+catalogue's 1:1 drawing: 158.99 mm long, 7.84 mm across a lobe, 4.89 mm at a waist.
+Photographs of the plate agree with it to about ±0.15 mm, and add what a flat drawing
+does not show, on every length of this shape. On the bone face, a smooth groove 2.4 mm
+long runs across each bridge, 0.4 mm deep at the middle (estimated). On the outer face,
+the plate is flat over a band as wide as the waist, and each lobe falls away from it to
+the rim, by 0.5 mm (estimated). The 20-hole plate has **L**, **3.0** and **R** marked
+over the bridges between holes 3–4, 10–11 and 17–18; the model has them too. In grade 4
+titanium the model weighs 10.8 g; KLS Martin lists 0.012 kg, which may be a packed or
+rounded weight. Calipers across a groove, a lobe's rim and the band, and the plate
+weighed on a fine scale, would replace the two estimates.
 
 Each is built the way real plates are: straight parallel edges with small
 notches between holes (where the plate is meant to bend), rounded ends,
@@ -711,7 +726,9 @@ the face. Round the angle of the jaw it turns in its own plane no faster than a 
 less than its bridges are rated for, so there, and only there, it leaves the border, by
 about 2 mm on the scans tried. It rests on any prominence it would otherwise pass through.
 Holes stay exactly the plate's distance apart. Each lobe around a hole stays rigid and all
-the bending is in the bridges, as on the bench. Drawing a path by hand is still there, and
+the bending is in the bridges, as on the bench, and every hole of the bent plate is where the
+seating put it. Nothing in this depends on which end is hole 1: a plate counted from the other
+end comes out the same. Drawing a path by hand is still there, and
 takes over from all this; a drawn path is smoothed more, as clicks need.
 
 **Slide it where you want it.** Under **Where it lies on the jaw**, choose **Along the jaw:
@@ -737,6 +754,16 @@ when the cuts move, the jaw changes or another plate is chosen, and the panel sa
 **Where the plan puts it** lets the plan choose once more, and **Undo** puts it back. It moves
 along the jaw only: to put it higher, draw the path by hand.
 
+**The L end on the patient's left.** A plate marked L at one end and R at the other, as
+the 20-hole 2.7 reconstruction plate is, is laid with its L end on the patient's left, so
+the plate in hand and the plan agree on which end is hole 1: hold it outer face up with the
+marks reading the right way, and hole 1 is on your left. Only a straight, evenly spaced
+plate is turned for this, since it lies exactly the same either way round. With the holes
+to keep set by hand, the holes kept stay the same. Running from the condylar neck, the
+plate's own end stays at the neck and the cut end past the far cut, so on the patient's
+right it is the R end at the neck and the L is cut off with the excess; the written guide
+then says to mark that end before cutting.
+
 By hand, drawing starts at once: click along the outer face of the jaw. A path drawn by hand
 is the operator's own and is not slid or dragged. Going back to **Along the jaw** lets the plan
 place the plate again, and **Undo** brings the drawn path back. A plate longer than the route
@@ -744,7 +771,7 @@ cannot slide, and stays centred.
 
 ### Bend the plate on printed keys
 
-The **Bending guide (STL + table)** in **7 · Export** is one small printed key for each
+The **Bending guide (STL + table + written guide)** in **7 · Export** is one small printed key for each
 bend, made for this plate as cut and the bender chosen in **5 · Plate**, each with its name
 raised on it: **A3** is the bridge between holes 3 and 4 in the plate's own plane, **B3**
 the same bridge out of it. In-plane bends come first, as the plate's maker says.
@@ -827,6 +854,38 @@ with a felt-tip and squeeze the test key gently in it, with no plate: the colour
 off on the key's two raised seats, one either side of the middle, and not on the middle or
 the ends. If it does not, measure the head again. Squeeze the same way each time: how hard you squeeze at
 the stop changes the springback a little, and the fit test calibrates yours.
+
+**How hard to squeeze.** A B key's bend takes about as much force on the post as bends the
+bridge right through at the alloy's flow stress (halfway between its yield and ultimate
+strengths), held over the span between the two lobes' far edges: flow × waist ×
+thickness² / span. For the 2.7 reconstruction plate, 4.89 mm wide and 2.6 mm thick at the
+bridge's groove, that is about 1.2 kN, a firm squeeze. The table gives it for each key and
+the written guide says it at the step. A key whose solved strength is less than 1.25 times
+that is warned of: print it in a stronger resin, or make that bend with irons and use the key
+only to check it. On the two real jaws tried, the plate's keys in DentaGUIDE steamed at
+134 °C would crack at 3.1 to 5.7 kN, at least 2.6 times what their bends take.
+
+**The written guide.** Beside the keys the export writes `<keys>-instructions.pdf`: the
+keys explained in words for whoever bends the plate, with no table to decode. It has
+
+- what to have on the bench, and every piece once, in the order it is used;
+- how to hold the plate and count its holes: which face is which, which end is hole 1 and
+  how the marks on the plate show it, and how the holes are counted again once it is cut;
+- the plate drawn at its real size, the holes numbered as the keys count them, the part
+  to cut off shaded, the keys named under the bridges they work on, and a 50 mm bar to
+  check that it was printed at 100%;
+- the fit test, then one box per step: the piece, its two holes, what it does to the
+  plate, what to do in numbered steps, how to tell it is done, and a picture of the key
+  with the plate on it at its stop, in the bender's head;
+- what to do when a pin will not go in, a bend falls short or goes the wrong way, and the
+  app's warnings, with the disclaimer on every page.
+
+Its numbers are the table's; the table stays beside it for the figures. Where the app finds
+the resin short of the hardest squeeze, the table lists every key's figures and the guide
+says only what the hands need: squeeze until the plate lies flat, what a bend takes, what
+the weakest key takes, and which resins would take a full squeeze. A twist too big for a
+press key is said once, at its gauge, and the press key at that bridge says it makes the
+bend only. Drawing the pictures takes a few seconds after the keys are written.
 
 **Your bender's head** in **7 · Export** holds the measurements a key is made to. Those
 of the 329.142 are estimated from one photograph, scaled by the plate engraved on the
@@ -1017,7 +1076,12 @@ plan a fibula graft from a leg CT, make and check its cutting guide, export.
 - A thick-slice CT's metal artefact can leave small streak remnants on the
   crowns nearest the metal.
 - The plates are modelled from their makers' drawings, not their CAD, and nothing in
-  the application knows the real bending characteristics of the plate in your hand.
+  the application knows the real bending characteristics of the plate in your hand. The
+  depth of the 2.7 reconstruction plate's bridge grooves and the fall of its lobes are
+  estimated from photographs; the bend force for its keys depends on the first.
+- The force a bend takes is a textbook estimate for a fully plastic bridge, not a
+  measurement: strain hardening, the groove's real depth and how the bender's post meets
+  the bridge all move it.
 - The bend keys have not been printed or used with a real plate and bender, nor the
   print kit's joints printed. Each comes with a test print. The 329.142's head is
   estimated from one photograph. Each key's press check is geometry, and its strength a

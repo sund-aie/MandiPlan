@@ -455,3 +455,105 @@ tower. Past the bone's edge two leaning cuts close on each other, so the walls a
 blade run up one would come within 0.25 mm of the other's wall; that costs a little height where
 they lean together. Each has a test now. On that leg the cage now lifts straight off and the blade
 runs the full depth of every slot, and the harvest guide and the guide made in the leg still pass.
+
+## The plate on the bench is the catalogue's drawing, with what the photographs add
+
+The owner asked for their plate, KLS Martin 50-794-20-09, to be in the app 1:1. It was there
+already, from the catalogue's 1:1 drawing, and photographs of the plate in hand agree with that
+drawing's outline, pitch and holes to about ±0.15 mm, so those stay as drawn. A flat drawing
+cannot show three things the photographs do, and the model now has them. Across each bridge on
+the bone face there is a smooth groove, 2.4 mm long; its depth cannot be read from a photograph
+and is taken as 0.4 mm. The outer face is flat only over a band as wide as the waist, with each
+lobe falling away from it towards the rim; the fall is taken as 0.5 mm. And the 20-hole plate
+has L, 3.0 and R marked over the bridges between holes 3–4, 10–11 and 17–18. The groove and the
+fall go on every length of this one shape, which the photographs show; the marks go on the
+20-hole plate only, since the other lengths' marks were not seen. Other KLS shapes are left as
+drawn. The model weighs 10.8 g in grade 4 titanium against the 0.012 kg KLS Martin lists, which
+may be a packed or rounded weight; calipers on a groove and a rim would settle the two estimates.
+
+Each KLS plate now carries its REF, the number on its packet, and can be found by it: typing
+the number is how someone holding the plate would look for it.
+
+## A plate marked L and R goes on with its L on the patient's left
+
+The plate in hand is marked L at one end and R at the other. If the plan counted its holes from
+whichever end it happened to lay first, the person bending it would have to work out which end
+the plan's hole 1 is; with hole 1 always at the L end and the L on the patient's left, the
+written guide can say "hold it with the L on your left" and be right every time. What KLS
+Martin means by the marks is not stated in any source found, so the guide says this is the
+plan's convention, not the maker's. Only a plate that is the same both ways round, straight and
+evenly spaced, is turned, since only then does turning it change nothing but the numbering.
+
+Which holes are kept when it turns depends on what holds the ends. Running from the condylar
+neck, the plate's own rounded end belongs at the neck and the cut end past the far cut, so the
+holes kept are counted from the stock's other end, and on a right-sided resection the L is cut
+off with the excess; the guide then says to put a felt-tip dot on that end before cutting, and
+that the R still on the plate shows the way round. Centred, or with the count set by hand,
+nothing holds either end, so the same holes are kept and the marks they carry stay on the plate.
+
+## How hard a bend is
+
+A key that stops a bend is no use if the bend takes more than the key can stand. The force on
+the post is estimated as for a bridge bent right through: its fully plastic moment, flow stress
+× width × thickness² / 4, with the flow stress halfway between yield and ultimate for the
+hardening as it bends, held over the span between the lobes' far edges, where the plate meets
+the key first and lies on it until both are flat. For the 2.7 reconstruction plate, the bridge
+is 4.89 mm wide and 2.6 mm thick under its groove. A key whose solved strength comes within
+80% of that force is warned of by name. This is a textbook estimate for a beam with no friction;
+the groove's real depth matters most to it, as the square of the thickness left.
+
+## The bend keys come with a guide in words
+
+The owner found the keys' table of numbers confusing and asked for written instructions:
+which piece, in what order, what to do with it. The export now writes a PDF beside the keys.
+Each piece appears once, as a step of its own, in the order it is used, and nothing in it
+needs the table to understand: the step says the piece's name, the two holes, what it does to
+the plate in words ("bends the plate 11° towards the bone face between holes 4 and 5"), what to
+do in numbered steps, and how to tell it is done. Before the steps a page shows how to hold the
+plate and count its holes, because every instruction after it depends on that, and draws the
+plate at its real size so the plate in hand can be laid on the page and the holes read off it.
+The drawing is taken from the plate model's own bone face, the loops of its boundary edges, so
+it is the plate the keys were made for, and it carries a 50 mm bar to check the print scale.
+Holes are numbered as the keys count them, with the whole plate's numbers in grey for the cut.
+
+Pictures are the rehearsal's own scenes, each key with the plate on it at its stop and the
+bender's head, drawn off screen by VTK. The PDF is written with Qt's own PDF writer, so nothing
+new is installed. The disclaimer is on every page's footer, as on every exported table. If the
+guide cannot be written the keys and their table still are, and the message says so.
+
+## A plate comes out the same whichever end is hole 1
+
+Turning the plate so its L lies on the patient's left showed that the same plate, counted from
+the other end, was not seated in the same place: on a synthetic jaw its holes moved up to
+0.35 mm and their axes 1.9°, and on a real one the verdict changed. Three steps worked from
+hole 1. The route was resampled from its first point, so its last sample, and the middle the
+holes are centred on, moved with the end counted from. The bone's face was read at every other
+sample and the gaps filled from the sample before. And the bend laid the plate along the curve
+through its holes by arc length from hole 1, so each hole fell short of its place by what the
+curve is longer than the straight spans between holes, gathering to 0.3 mm at the far end of a
+17-hole plate. The samples now run evenly from end to end, a gap takes the mean of the samples
+either side, and the bend puts each hole on its own place, the bridges taking up the difference.
+The same plate counted from either end now comes out the same to a millionth of a millimetre,
+and every bent hole is where seating put it. On one real scan this moved the last hole on the
+thin side of a resection from 4.07 to 3.99 mm of bone, under the 4 mm a screw is asked to have:
+the drift had made that plan "usable, with care", and with the hole where it belongs it has two
+screws on that side, not three.
+
+The library's preformed and angled plates are bent to their catalogue shapes by the same code,
+so regenerating it moved their holes too, up to 0.38 mm on the longest. Their hole-to-hole
+spacing now matches the flat pitch to under a micron where the plate turns at its holes, and
+the chord across a pitch of arc where it curves (the square-segment plate's 54° turn), where
+before it fell short by up to 0.1 mm.
+
+## The guide says what the hands need
+
+The app's warning that a resin may not take the hardest squeeze lists every key with two
+figures, a margin and a crack force, against a design squeeze and a misuse squeeze. That is
+for choosing the resin, and it stays in the table and the app. Under each step the guide
+already says what that bend takes and where that key would crack, so at the end it says only
+what follows for the person squeezing: stop when the plate lies flat, what a bend takes, what
+the weakest key takes, how hard one and two hands squeeze, and which resins would take a full
+squeeze. A twist too big for a press key is made on its own gauge after the press keys, so the
+press key at that bridge no longer says it twists: it says the bridge also twists, and that
+the gauge does it later. Every mark on the plate keeps 0.3 mm clear of the screw seats either
+side, so the drawing and the model show it between the seats, as on the plate in hand.

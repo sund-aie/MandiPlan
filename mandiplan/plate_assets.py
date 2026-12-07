@@ -132,6 +132,18 @@ class PlateAsset:
     #: The screws it takes, mm (0: not known), and how that is known.
     screw_diameter_mm: float = 0.0
     screw_basis: str = ""
+    #: The maker's catalogue number (REF) of the plate modelled, if known.
+    ref: str = ""
+    #: The groove across each bridge on the bone face, mm (0: none).
+    bone_groove_depth_mm: float = 0.0
+    bone_groove_length_mm: float = 0.0
+    #: How wide the plate is at its narrowest between two holes, mm (0: not known).
+    bridge_width_mm: float = 0.0
+
+    @property
+    def bridge_thickness_mm(self) -> float:
+        """How thick the plate is where it bends between two holes, mm."""
+        return max(self.thickness_mm - self.bone_groove_depth_mm, 0.0)
 
     @property
     def status_label(self) -> str:
@@ -176,6 +188,7 @@ class PlateAsset:
         alloy = self.alloy
         lines = [
             f"{self.name}",
+            *([f"REF {self.ref}"] if self.ref else []),
             f"{self.status_label}",
             f"Thickness {self.thickness_mm:.1f} mm, width {self.width_mm:.1f} mm",
             f"{self.hole_count} holes at {self.hole_pitch_mm:.1f} mm pitch, "
@@ -318,8 +331,22 @@ def _asset_from_entry(entry: dict, root: Path) -> PlateAsset:
         audit=entry.get("audit", {}),
         screw_diameter_mm=float(entry.get("screw_diameter_mm") or 0.0),
         screw_basis=entry.get("screw_basis", ""),
+        ref=str(entry.get("ref", "") or ""),
+        bone_groove_depth_mm=float((entry.get("bone_groove") or {}).get("depth_mm", 0.0)),
+        bone_groove_length_mm=float((entry.get("bone_groove") or {}).get("length_mm", 0.0)),
+        bridge_width_mm=_bridge_width(entry),
         root=root,
     )
+
+
+def _bridge_width(entry: dict) -> float:
+    """The narrowest width between two holes: the waist between round lobes, or the
+    width less a notch in each edge."""
+    if entry.get("lobe_waist_mm"):
+        return float(entry["lobe_waist_mm"])
+    width = float(entry.get("width_mm", 0.0) or 0.0)
+    notch = entry.get("notch") or {}
+    return max(width - 2.0 * float(notch.get("depth_mm", 0.0) or 0.0), 0.0)
 
 
 def load_catalogue(root: Path | None = None) -> tuple[PlateAsset, ...]:
@@ -391,6 +418,30 @@ def _is_straight(asset: PlateAsset, tolerance_mm: float = 0.5) -> bool:
     return bool(np.linalg.norm(off, axis=1).max() <= tolerance_mm and np.all(axes @ axes[0] > 0.999))
 
 
+def same_both_ways(asset: PlateAsset, tolerance_mm: float = 0.05) -> bool:
+    """Whether a plate lies the same turned end for end: its holes in one straight line,
+    evenly spaced, its axes parallel. Its marks aside."""
+    centres = np.asarray(asset.hole_centres_mm, dtype=float)
+    if len(centres) < 2 or not _is_straight(asset, tolerance_mm):
+        return False
+    gaps = np.linalg.norm(np.diff(centres, axis=0), axis=1)
+    return bool(np.ptp(gaps) <= tolerance_mm)
+
+
+def marked_ends(asset: PlateAsset) -> str | None:
+    """"L first" if the plate is marked L near its first hole and R near its last, "R
+    first" if the other way round, None if it is not marked so."""
+    marks = {str(a.get("text", "")).strip(): np.asarray(a.get("origin", (0.0, 0.0, 0.0)), dtype=float)
+             for a in (asset.marking or ())}
+    if "L" not in marks or "R" not in marks:
+        return None
+    centres = np.asarray(asset.hole_centres_mm, dtype=float)
+    if len(centres) < 2:
+        return None
+    along = centres[-1] - centres[0]
+    return "L first" if float((marks["R"] - marks["L"]) @ along) > 0.0 else "R first"
+
+
 def default_asset(root: Path | None = None) -> PlateAsset | None:
     """The plate a new plan starts with: the shortest of the first straight,
     load-bearing family, so that nothing about a first plan leans to one side
@@ -401,6 +452,21 @@ def default_asset(root: Path | None = None) -> PlateAsset | None:
         first = straight[0].family
         return min((a for a in straight if a.family == first), key=lambda a: a.hole_count)
     return assets[0] if assets else None
+
+
+def assets_by_ref(text: str, root: Path | None = None) -> list[PlateAsset]:
+    """The plates whose maker's catalogue number (REF) is ``text``, or starts with it:
+    spaces, dashes, dots and case aside, so 50-794-20-09, 5079420 and "50 794 20" all
+    find the same plate. An exact number finds only its own plate."""
+    def bare(value: str) -> str:
+        return "".join(c for c in value.lower() if c.isalnum())
+
+    wanted = bare(text)
+    if not wanted:
+        return []
+    found = [a for a in load_assets(root) if a.ref and bare(a.ref).startswith(wanted)]
+    exact = [a for a in found if bare(a.ref) == wanted]
+    return exact or found
 
 
 def assets_in_family(family: str, root: Path | None = None) -> list[PlateAsset]:

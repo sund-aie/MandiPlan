@@ -632,6 +632,10 @@ class BendingGuide:
     sterilisation: str = "steam_134"
     #: Bridges whose twist is made on its own, with irons, after the presses.
     twisted_apart: set = field(default_factory=set)
+    #: The bridge where it bends, ``(width, thickness, flow stress)``, mm and MPa: the
+    #: narrowest section between two holes and what the alloy flows at there. None if
+    #: not known, and then no force is estimated.
+    bridge_section: tuple | None = None
     _checks: dict = field(default_factory=dict)
     _strengths: dict = field(default_factory=dict)
 
@@ -797,24 +801,41 @@ class BendingGuide:
     def strengths(self) -> list[KeyStrength | None]:
         return [self.strength(key) for key in self.keys]
 
+    def what_would_hold(self) -> tuple[list[str], list[str]]:
+        """``(cycles, resins)``: the other sterilisations, in words, after which this
+        resin would hold every press key, and the medical resins in the table that would
+        hold them all after this one."""
+        from ..resins import cycle_words, resins
+
+        found = [result for result in self.strengths() if result is not None]
+
+        def holds(strength: float) -> bool:
+            return all(
+                strength / max(r.seated_mpa, 1e-9) >= KEY_SAFETY_FACTOR - 1e-9
+                and DESIGN_FORCE_N * strength / max(r.seated_mpa, r.edge_mpa, 1e-9) >= MISUSE_FORCE_N
+                for r in found
+            )
+
+        cycles = [
+            cycle_words(name) for name in ("steam_121", "steam_134", "low_temperature")
+            if name != self.sterilisation and self.resin is not None and holds(self.resin.strength_mpa(name))
+        ]
+        stronger = [
+            r.name for r in resins()
+            if r.medical and getattr(self.resin, "id", None) != r.id and holds(r.strength_mpa(self.sterilisation))
+        ]
+        return cycles, stronger
+
     def strength_warnings(self) -> list[str]:
         """Keys the resin may not hold, in words: one line for them all, with the resins
         in the table that would hold every one."""
-        from ..resins import cycle_words, resins
+        from ..resins import cycle_words
 
         found = [(key, self.strength(key)) for key in self.keys]
         found = [(key, result) for key, result in found if result is not None]
         short = [(key, result) for key, result in found if not result.ok]
         if not short:
             return []
-
-        def holds(strength: float) -> bool:
-            return all(
-                strength / max(r.seated_mpa, 1e-9) >= KEY_SAFETY_FACTOR - 1e-9
-                and DESIGN_FORCE_N * strength / max(r.seated_mpa, r.edge_mpa, 1e-9) >= MISUSE_FORCE_N
-                for _, r in found
-            )
-
         resin = getattr(self.resin, "name", "the resin")
         cycle = cycle_words(self.sterilisation)
         listed = "; ".join(
@@ -826,20 +847,50 @@ class BendingGuide:
             f"{KEY_SAFETY_FACTOR:.0f} times the tension of {DESIGN_FORCE_N / 1000:.0f} kN on the post, and not to "
             f"crack below {MISUSE_FORCE_N / 1000:.0f} kN even if the bender's head bears on one edge of its seats."
         )
-        other_cycles = [
-            cycle_words(name) for name in ("steam_121", "steam_134", "low_temperature")
-            if name != self.sterilisation and self.resin is not None and holds(self.resin.strength_mpa(name))
-        ]
-        stronger = [
-            r.name for r in resins()
-            if r.medical and getattr(self.resin, "id", None) != r.id and holds(r.strength_mpa(self.sterilisation))
-        ]
+        other_cycles, stronger = self.what_would_hold()
         if other_cycles:
             line += f" Sterilised by {other_cycles[0]} instead, {resin} would hold them all."
         if stronger:
             line += f" These resins would hold them all: {', '.join(stronger)}."
         line += " Otherwise squeeze each key only until the plate lies flat on it, and no harder."
         return [line]
+
+    def bend_force_n(self, key: BendKey) -> float | None:
+        """About how hard the post has to push to make a press key's bend, N; None for a
+        key nothing presses on, or a plate whose bridge is not known.
+
+        The bridge bends right through, at the alloy's flow stress, over the post: its
+        fully plastic moment ``flow * width * thickness**2 / 4``. The plate meets the key
+        first at the far edges of its two lobes and lies on it there until both lobes are
+        flat, so it is held that far apart throughout: three-point bending over that
+        span, ``4 * moment / span``. Strain hardening as the bend goes on adds to it; the
+        flow stress is taken halfway between yield and ultimate for that.
+        """
+        if key.check or key.kind == "twist" or self.bridge_section is None:
+            return None
+        width, thickness, flow = (float(v) for v in self.bridge_section)
+        if min(width, thickness, flow) <= 0.0:
+            return None
+        pitch = float(np.linalg.norm(self.stock_centres[key.bridge + 1] - self.stock_centres[key.bridge]))
+        span = pitch + 2.0 * self._lobe_half()
+        return 4.0 * (flow * width * thickness * thickness / 4.0) / span
+
+    def force_warnings(self) -> list[str]:
+        """Press keys that might crack before the plate is bent onto them: where the force
+        the bend takes comes within 80% of what the key is solved to crack at."""
+        out = []
+        for key in self.keys:
+            needed = self.bend_force_n(key)
+            strength = self.strength(key) if needed is not None else None
+            if strength is None or needed is None:
+                continue
+            if needed > 0.8 * strength.breaks_at_n:
+                out.append(
+                    f"Key {key.name}: the bend takes about {needed / 1000:.1f} kN on the post and the key may "
+                    f"crack at about {strength.breaks_at_n / 1000:.1f} kN. Print it in a stronger resin, or make "
+                    "this bend with irons and use the key only to check it."
+                )
+        return out
 
     def check_warnings(self) -> list[str]:
         """What following each key's press found wrong, in words."""
@@ -1146,6 +1197,7 @@ def plan_bending_guide(
     head=None,
     resin=None,
     sterilisation: str = "steam_134",
+    bridge_section: tuple | None = None,
 ) -> BendingGuide:
     """The keys that take a supplied plate into a planned shape.
 
@@ -1155,6 +1207,8 @@ def plan_bending_guide(
     bore's length along the plate if oval, and ``head`` the bender's head, if it was
     measured, in place of the kit's. ``resin`` (``mandiplan.resins.Resin``) is what the
     keys are printed in and ``sterilisation`` how they are sterilised, for their strength.
+    ``bridge_section`` is ``(width, thickness, flow stress)`` where the plate bends, for
+    the force each bend takes.
     """
     if resin is None:
         from ..resins import default_resin
@@ -1224,7 +1278,7 @@ def plan_bending_guide(
         head=head, width_mm=float(width_mm), thickness_mm=float(thickness_mm),
         hole_diameter_mm=float(hole_diameter_mm), hole_stretch_mm=stretch, play_mm=float(play_mm),
         pin_diameter_mm=2.0 * (hole_radius - float(play_mm)), alloy_name=alloy_name, overbend=overbend,
-        resin=resin, sterilisation=sterilisation,
+        resin=resin, sterilisation=sterilisation, bridge_section=bridge_section,
     )
     warnings = guide.warnings
     # What the plate's maker allows one bridge.

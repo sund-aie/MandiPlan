@@ -176,9 +176,13 @@ def _frame_field(points, normals, step_mm: float = 0.25) -> _FrameField:
     points = np.asarray(points, dtype=float).reshape(-1, 3)
     normals = _unit(np.asarray(normals, dtype=float).reshape(-1, 3))
     curve = ArchCurve(points)
-    samples = curve.resample(min(step_mm, curve.length_mm / 4.0))
+    # Evenly from end to end, so that the last station is the curve's end and the same
+    # points in the other order give the same field.
+    gaps = max(int(round(curve.length_mm / min(step_mm, curve.length_mm / 4.0))), 1)
+    stations = np.linspace(0.0, curve.length_mm, gaps + 1)
+    sampled, sampled_tangents = curve.sample_at(stations)
     station_s = np.array([curve.arc_position_of(p) for p in points])
-    station_s[0], station_s[-1] = 0.0, samples.s[-1]
+    station_s[0], station_s[-1] = 0.0, stations[-1]
 
     # Keep neighbouring normals on the same side before interpolating them.
     oriented = normals.copy()
@@ -186,13 +190,13 @@ def _frame_field(points, normals, step_mm: float = 0.25) -> _FrameField:
         if np.dot(oriented[i], oriented[i - 1]) < 0.0:
             oriented[i] = -oriented[i]
     U = np.column_stack(
-        [np.interp(samples.s, station_s, oriented[:, c]) for c in range(3)]
+        [np.interp(stations, station_s, oriented[:, c]) for c in range(3)]
     )
-    T = _unit(samples.tangents)
+    T = _unit(sampled_tangents)
     U = _unit(U - np.einsum("ij,ij->i", U, T)[:, None] * T)
     return _FrameField(
-        s=samples.s,
-        P=samples.points,
+        s=stations,
+        P=sampled,
         T=T,
         U=U,
         B=np.cross(T, U),
@@ -252,6 +256,18 @@ def bend_to_path(
     source = _frame_field(hole_centres, hole_axes)
     target = _frame_field(path_points, path_normals)
     s_src = source.station_s
+    s_dst = target.station_s
+
+    def onto(s):
+        """Arc position on the path of arc position ``s`` along the plate. Each hole
+        goes on its own place on the path and each bridge takes up what the path between
+        two holes is longer or shorter than the plate: laid on from hole 1 instead, the
+        difference gathered towards the last hole, and the same plate came out otherwise
+        with its holes counted from the other end."""
+        s = np.asarray(s, dtype=float)
+        inside = np.interp(s, s_src, s_dst)
+        return np.where(s < s_src[0], s_dst[0] + (s - s_src[0]),
+                        np.where(s > s_src[-1], s_dst[-1] + (s - s_src[-1]), inside))
 
     if abs(target.s[-1] - source.s[-1]) > 0.5:
         warnings.append(
@@ -270,7 +286,7 @@ def bend_to_path(
 
     # Swept: re-embed those coordinates on the target frame. This is where
     # the bridges bend.
-    sP, _, sU, sB = target.at(vertex_s)
+    sP, _, sU, sB = target.at(onto(vertex_s))
     swept = sP + across[:, None] * sB + out[:, None] * sU
 
     # Rigid: each protected zone moves by one exact rigid transform taking
@@ -283,8 +299,8 @@ def bend_to_path(
     hole_tangents = np.empty_like(hole_centres)
     for h, s_h in enumerate(s_src):
         src_p, _, _, _ = source.at([s_h])
-        dst_p, dst_t, _, _ = target.at([s_h])
-        rotation = target.rotation_at(s_h) @ source.rotation_at(s_h).T
+        dst_p, dst_t, _, _ = target.at([s_dst[h]])
+        rotation = target.rotation_at(s_dst[h]) @ source.rotation_at(s_h).T
         rotations.append(rotation)
         hole_origin[h] = dst_p[0] + rotation @ (hole_centres[h] - src_p[0])
         hole_up[h] = rotation @ hole_axes[h]
@@ -508,10 +524,17 @@ def _gaussian(values: np.ndarray, sigma: float) -> np.ndarray:
     )
 
 
-def _resampled(points: np.ndarray, normals: np.ndarray, step: float):
+def _resampled(points: np.ndarray, normals: np.ndarray, step: float, odd: int = 0):
+    """``points`` and ``normals`` about ``step`` apart, evenly from one end to the other,
+    so that the same path run the other way is sampled at the same places: a grid laid
+    from one end would put the other end, and the middle, somewhere else. With ``odd``,
+    as many samples as make the count odd once ``odd`` more are added."""
     chords = np.linalg.norm(np.diff(points, axis=0), axis=1)
     s = np.concatenate([[0.0], np.cumsum(chords)])
-    stations = np.arange(0.0, s[-1] + step * 0.5, step)
+    gaps = max(int(round(s[-1] / step)), 1)
+    if odd and (gaps + 1 + odd) % 2 == 0:
+        gaps += 1
+    stations = np.linspace(0.0, s[-1], gaps + 1)
     at = lambda v: np.column_stack([np.interp(stations, s, v[:, c]) for c in range(3)])
     return at(points), _unit(at(normals))
 
@@ -571,12 +594,15 @@ def seat_plate_chain(projector, path, normals, spacings, thickness, clearance, w
     offset = float(thickness) / 2.0 + float(clearance)
     half_width = 0.35 * float(width)
 
-    curve, up = _resampled(path, normals, step)
     length = float(spacings.sum())
-    available = (len(curve) - 1) * step
+    chords = np.linalg.norm(np.diff(path, axis=0), axis=1)
+    available = float(chords.sum())
     # Holes beyond the drawn route still lie along the jaw: carry it on past
     # both ends, far enough to keep the fairing clear of the plate's ends.
     extra = int(np.ceil(max(length - available, 0.0) / 2.0 + 2.5 * pitch))
+    # An odd count in all, so that the samples the bone's face is read at (every
+    # other one) are the same samples counted from either end.
+    curve, up = _resampled(path, normals, step, odd=2 * extra)
     ends = (curve[0] - curve[min(4, len(curve) - 1)], curve[-1] - curve[-min(5, len(curve))])
     head_dir, tail_dir = _unit(np.asarray(ends))
     head = curve[0] + np.arange(extra, 0, -1)[:, None] * step * head_dir
@@ -604,8 +630,14 @@ def seat_plate_chain(projector, path, normals, spacings, thickness, clearance, w
                 faces[k] = patch if patch @ up[k] > 0.2 else up[k]
             else:
                 faces[k] = np.nan
-        missing = np.isnan(faces[:, 0])
-        faces[missing] = faces[np.maximum(np.flatnonzero(missing) - 1, 0)]
+        missing = np.flatnonzero(np.isnan(faces[:, 0]))
+        if len(missing):
+            # Between the two read either side, so that neither way along is favoured.
+            before = faces[np.maximum(missing - 1, 0)]
+            after = faces[np.minimum(missing + 1, len(faces) - 1)]
+            before = np.where(np.isnan(before), after, before)
+            after = np.where(np.isnan(after), before, after)
+            faces[missing] = _unit(before + after)
         up = _unit(_gaussian(faces, normal_sigma))
         course = _gaussian(bone, course_sigma)
         if hold_course_across:

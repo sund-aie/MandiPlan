@@ -301,3 +301,43 @@ def test_a_screw_pointing_across_the_bone_is_flagged():
     report = clearance_report(holes, axes, bone, normals, thickness)
     assert report.poor_screw_angles[2]
     assert any("skive" in w for w in report.warnings)
+
+
+def _hinged_chain(asset, turns_deg):
+    """Hole centres exactly a pitch apart, as seating lays them, turning at each hole
+    in the plate's plane and out of it in turn, the out-of-face direction carried along."""
+
+    def rotate(v, axis, degrees):
+        axis = axis / np.linalg.norm(axis)
+        a = np.radians(degrees)
+        return v * np.cos(a) + np.cross(axis, v) * np.sin(a) + axis * float(axis @ v) * (1.0 - np.cos(a))
+
+    along, up = np.array([1.0, 0.0, 0.0]), np.array([0.0, 0.0, 1.0])
+    points, normals = [np.zeros(3)], [up]
+    for i, degrees in enumerate(turns_deg):
+        axis = up if i % 2 else np.cross(along, up)
+        along, up = rotate(along, axis, degrees), rotate(up, axis, degrees)
+        points.append(points[-1] + asset.hole_pitch_mm * along)
+        normals.append(up)
+    return np.array(points), np.array(normals)
+
+
+def test_each_hole_lands_on_its_place_whichever_end_is_counted_from(asset, mesh):
+    """Each hole goes where the path puts it. Laid along the path from hole 1, the holes
+    fell short of their places by what the path's curve is longer than the plate, more
+    towards the last hole, and the same plate counted from the other end came out
+    elsewhere: 0.3 mm apart on a real jaw, enough to move a hole off the bone it needs."""
+    points, normals = _hinged_chain(asset, [8, 10, 6, 12, 9, 7, 11, 8, 10, 6, 9])
+    options = dict(
+        protected_radius_mm=asset.deformation.protected_radius_mm, max_bend_deg_per_node=180.0,
+        min_bend_radius_mm=0.0,
+    )
+    bent = bend_to_path(mesh.points, mesh.triangles, asset.hole_centres_mm, asset.hole_axes, points, normals, **options)
+    np.testing.assert_allclose(bent.hole_centres, points, atol=1e-3)
+    back = bend_to_path(
+        mesh.points, mesh.triangles, asset.hole_centres_mm[::-1], asset.hole_axes[::-1], points[::-1],
+        normals[::-1], **options,
+    )
+    np.testing.assert_allclose(back.hole_centres[::-1], bent.hole_centres, atol=1e-3)
+    np.testing.assert_allclose(back.hole_axes[::-1], bent.hole_axes, atol=1e-5)
+    np.testing.assert_allclose(back.points, bent.points, atol=1e-3)

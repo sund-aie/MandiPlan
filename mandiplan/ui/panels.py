@@ -15,6 +15,7 @@ from PyQt6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QPushButton,
     QRadioButton,
     QSlider,
@@ -35,7 +36,7 @@ from ..geometry import cpr
 from ..geometry.mirror import SYMMETRY_TOLERANCE_MM, SYMMETRY_WARNING
 from ..geometry.measure import format_mm
 from ..geometry.plate import bend_table_rows
-from ..plate_assets import assets_in_family
+from ..plate_assets import assets_by_ref, assets_in_family
 from ..plate_assets import brands as plate_brands, families_of
 from ..plate_catalog import load_kits
 from .histogram import ThresholdPanel
@@ -48,6 +49,12 @@ def _hint(text: str) -> QLabel:
     label.setWordWrap(True)
     set_role(label, "hint")
     return label
+
+
+def _length_label(asset) -> str:
+    """One plate of a family in the list of its lengths, with its maker's number if known."""
+    label = f"{asset.hole_count} holes, {asset.length_mm:.0f} mm"
+    return f"{label}  ·  REF {asset.ref}" if asset.ref else label
 
 
 class _AlongJaw(QSlider):
@@ -786,6 +793,12 @@ class PlatePanel(QWidget):
 
         # -- plate library -------------------------------------------------
         # Brand, then shape, then length (hole count).
+        self.ref_search = QLineEdit()
+        self.ref_search.setPlaceholderText("e.g. 50-794-20-09, then Enter")
+        self.ref_search.setClearButtonEnabled(True)
+        self.ref_search.setToolTip(
+            "Type the REF printed on the plate's packet and press Enter to choose that plate."
+        )
         self.brand_box = QComboBox()
         for brand in plate_brands():
             self.brand_box.addItem(brand, brand)
@@ -968,6 +981,7 @@ class PlatePanel(QWidget):
 
         # 1. Which plate: the one choice this step needs. It places itself.
         library = QFormLayout()
+        library.addRow("Find by REF", self.ref_search)
         library.addRow("Brand", self.brand_box)
         library.addRow("Plate", self.family_box)
         library.addRow("Stock length", self.model_box)
@@ -1073,6 +1087,7 @@ class PlatePanel(QWidget):
         self.brand_box.currentIndexChanged.connect(self._on_brand)
         self.family_box.currentIndexChanged.connect(self._on_family)
         self.model_box.currentIndexChanged.connect(self._on_model)
+        self.ref_search.returnPressed.connect(self._on_ref_search)
         self.retained.valueChanged.connect(session.set_retained_holes)
         self.course_box.currentIndexChanged.connect(
             lambda i: session.set_plate_course(self.course_box.itemData(i))
@@ -1209,13 +1224,35 @@ class PlatePanel(QWidget):
             self.model_box.clear()
             for asset in assets_in_family(family):
                 self.model_box.addItem(
-                    f"{asset.hole_count} holes, {asset.length_mm:.0f} mm", asset.id
+                    _length_label(asset), asset.id
                 )
         finally:
             self._loading_models = False
         if self.model_box.count():
             self.session.set_plate_asset(self.model_box.itemData(0), length_chosen=False)
         self.refresh_library()
+
+    def _on_ref_search(self) -> None:
+        """Choose the plate whose maker's number was typed, as on its packet."""
+        text = self.ref_search.text().strip()
+        if not text:
+            return
+        found = assets_by_ref(text)
+        if len(found) == 1:
+            said = f"REF {found[0].ref}: {found[0].brand}, {found[0].name}"
+            self.session.set_plate_asset(found[0].id)
+            self.ref_search.setToolTip(said)
+            self.session.message.emit(f"Chose {said}.")
+            self.refresh_library()
+            return
+        if not found:
+            said = f"No plate in the library has the REF {text}."
+        else:
+            listed = ", ".join(a.ref for a in found[:6]) + (", ..." if len(found) > 6 else "")
+            said = f"{len(found)} plates start with {text}: {listed}. Type more of it."
+        self.ref_search.setToolTip(said)
+        self.session.message.emit(said)
+        self.ref_search.selectAll()
 
     def _on_model(self) -> None:
         if getattr(self, "_loading_models", False):
@@ -1268,7 +1305,7 @@ class PlatePanel(QWidget):
                     self.model_box.clear()
                     for candidate in assets_in_family(asset.family):
                         self.model_box.addItem(
-                            f"{candidate.hole_count} holes, {candidate.length_mm:.0f} mm",
+                            _length_label(candidate),
                             candidate.id,
                         )
                 finally:
@@ -1550,7 +1587,7 @@ class ExportPanel(QWidget):
         ("segment", "Mirrored segment only (STL)", "Just the part that fills the defect."),
         ("fragment", "Resected segment (STL)", "The bone the cuts remove."),
         ("plate", "Bent plate (STL)", "The plate as planned, to print and bend against."),
-        ("guide", "Bending guide (STL + table)", "One small printed key per bend, made for this plate as cut and your bender. For a bend out of the plate's plane the key sits up in the bender's arch, its pins in the two holes, and the plate stops when it lies flat on it; for one in the plate's plane, a tray to check it on. Each key's press is checked step by step, and each pressed key solved for its stress in your resin. Every key lies on its flat side, ready to print; your printer's software adds supports if you want them."),
+        ("guide", "Bending guide (STL + table + written guide)", "One small printed key per bend, made for this plate as cut and your bender. For a bend out of the plate's plane the key sits up in the bender's arch, its pins in the two holes, and the plate stops when it lies flat on it; for one in the plate's plane, a tray to check it on. Each key's press is checked step by step, and each pressed key solved for its stress in your resin. Every key lies on its flat side, ready to print; your printer's software adds supports if you want them. Beside them, a PDF says what each piece is and what to do with it, step by step in order, with a picture of each and the plate drawn at full size."),
         ("bends", "Bend table (CSV)", "Angle at every screw hole."),
         ("steps", "Bench steps (CSV)", "The bending steps for the chosen kit, in order."),
         ("resection", "Resection summary (CSV)", "Cut positions, angles and margins."),

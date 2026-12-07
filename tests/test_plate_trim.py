@@ -145,3 +145,31 @@ def test_plate_holes_past_the_drawn_route_still_follow_the_jaw():
     centres, _ = seat_plate_chain(projector, path, normals, np.full(7, 8.0), 2.4, 0.5, 8.0)
     radii = np.hypot(centres[:, 0], centres[:, 1])
     np.testing.assert_allclose(radii, 50.0 + 1.7, atol=0.4)
+
+
+@pytest.mark.parametrize("degrees", [(-37.3, 41.9), (-35.0, 35.0), (-30.2, 44.6)])
+def test_a_plate_is_seated_the_same_whichever_end_is_hole_1(degrees):
+    """A straight, evenly spaced plate turned end for end lies on the same places: only its
+    holes' numbers change. Laid from one end the route's samples, and so the middle the
+    holes are centred on, moved with the end counted from: on a real jaw the same plate
+    came out up to 0.35 mm and 1.9 degrees apart, and a hole near the edge of good bone
+    landed on either side of it."""
+    from mandiplan.geometry.plate import fair_plate_path
+    from mandiplan.geometry.plate_bend import seat_plate_chain
+    from mandiplan.render.surface import SurfaceProjector
+
+    projector = SurfaceProjector(_rippled_jaw(0.4))
+    # A route as the plan lays one: dense along the jaw, not a whole number of mm long.
+    t = np.radians(np.linspace(*degrees, 140))
+    route = np.column_stack([50.0 * np.sin(t), 50.0 * np.cos(t), 0.3 * np.sin(3 * t)])
+    outward = np.column_stack([np.sin(t), np.cos(t), np.zeros_like(t)])
+    spacing = np.full(9, 7.955)
+    path, normals = fair_plate_path(route, outward, smoothing_mm=0.5)
+    back_path, back_normals = fair_plate_path(route[::-1], outward[::-1], smoothing_mm=0.5)
+    np.testing.assert_allclose(back_path[::-1], path, atol=1e-6)
+    centres, axes = seat_plate_chain(projector, path, normals, spacing, 3.0, 0.5, 7.84, hold_course_across=True)
+    back, back_axes = seat_plate_chain(
+        projector, back_path, back_normals, spacing, 3.0, 0.5, 7.84, hold_course_across=True
+    )
+    np.testing.assert_allclose(back[::-1], centres, atol=1e-4)
+    np.testing.assert_allclose(back_axes[::-1], axes, atol=1e-5)

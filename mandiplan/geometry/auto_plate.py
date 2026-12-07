@@ -42,7 +42,7 @@ surface is given as its vertices, and the projector as an object.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
@@ -437,6 +437,21 @@ def slide_range(route: JawRoute, spacings: np.ndarray, reverse: bool = False) ->
         positions = _walk_chain(points, start, spacings, ROUTE_STEP_MM)
         ends.append(float(np.interp(0.5 * (positions[0] + positions[-1]), index, arcs)))
     return min(ends), max(ends)
+
+
+def end_for_end(route: JawRoute, placement: Placement) -> Placement:
+    """The same placement with the plate turned end for end: its holes numbered from
+    the other end, on the same places. Only a plate the same both ways round, straight
+    and evenly spaced, lies the same turned, so only such a plate should be."""
+    last = len(route.s) - 1
+    return replace(
+        placement,
+        positions=last - np.asarray(placement.positions, dtype=float)[::-1],
+        arcs_mm=np.asarray(placement.arcs_mm)[::-1].copy(),
+        points=np.asarray(placement.points)[::-1].copy(),
+        outward=np.asarray(placement.outward)[::-1].copy(),
+        reversed=not placement.reversed,
+    )
 
 
 def placement_centre(route: JawRoute, placement: Placement) -> float:

@@ -392,8 +392,21 @@ def write_bending_guide(path: str | Path, guide, asset=None, bed=None, printer_n
         "angles follow the bend table: in-plane positive counter-clockwise seen from the outer "
         "face, out-of-plane positive away from the bone, twist right-handed along the plate",
     ]
+    forces = [guide.bend_force_n(key) for key in guide.keys]
+    if any(force is not None for force in forces):
+        made = [force for force in forces if force is not None]
+        lines.append(
+            f"force: each B key's bend takes about {min(made) / 1000:.1f} to {max(made) / 1000:.1f} kN on the "
+            "post, the plate's bridge bending right through over the far edges of its two lobes "
+            + (
+                f"({guide.bridge_section[0]:.2f} mm wide by {guide.bridge_section[1]:.2f} mm thick, flowing at "
+                f"{guide.bridge_section[2]:.0f} MPa); an estimate, to compare with where each key would crack"
+                if guide.bridge_section else ""
+            )
+        )
     lines.extend(
-        f"warning: {warning}" for warning in [*guide.warnings, *guide.check_warnings(), *guide.strength_warnings()]
+        f"warning: {warning}"
+        for warning in [*guide.warnings, *guide.check_warnings(), *guide.strength_warnings(), *guide.force_warnings()]
     )
     with table.open("w", newline="", encoding="utf-8") as handle:
         _write_header(handle, lines)
@@ -402,8 +415,8 @@ def write_bending_guide(path: str | Path, guide, asset=None, bed=None, printer_n
                       "stop angle (deg)", "in-plane (deg)", "out-of-plane (deg)", "twist (deg)",
                       "plate clear of key (mm)", "plate clear of head (mm)", "pins clear (mm)",
                       f"tension at {DESIGN_FORCE_N:.0f} N, seated (MPa)", "strength margin (times)",
-                      "cracks at (kN)", "checked", "instruction"])
-        for key, result, strength in zip(guide.keys, checks, strengths):
+                      "cracks at (kN)", "bend takes (kN)", "checked", "instruction"])
+        for key, result, strength, force in zip(guide.keys, checks, strengths, forces):
             joint = guide.joints[key.bridge]
             position = 0.5 * (guide.stock_distances[key.bridge] + guide.stock_distances[key.bridge + 1])
             out.writerow(
@@ -425,11 +438,98 @@ def write_bending_guide(path: str | Path, guide, asset=None, bed=None, printer_n
                     "" if strength is None else f"{strength.seated_mpa:.1f}",
                     "" if strength is None else f"{strength.margin:.1f}",
                     "" if strength is None else f"{strength.breaks_at_n / 1000:.1f}",
+                    "" if force is None else f"{force / 1000:.2f}",
                     "yes" if result.ok and (strength is None or strength.ok) else "see warning",
                     guide.instruction(key),
                 ]
             )
     return path, table
+
+
+def plate_drawing(guide, asset, stock=None, first: int = 0) -> dict:
+    """What the written guide draws of the plate at full size: the stock's outline and
+    holes seen from its outer face, its marks, what is kept of it, and the keys at each
+    bridge of the plate as kept."""
+    from .geometry.plate_outline import outline_loops
+    from .plate_assets import load_asset_mesh
+
+    stock = stock or asset
+    mesh = load_asset_mesh(stock)
+    keys_at: dict[int, list[tuple[str, str]]] = {}
+    marks = np.zeros((0, 3, 2))
+    try:
+        from .render.marking import marking_in_plate_space
+
+        points, triangles = marking_in_plate_space(stock)
+        if len(triangles):
+            corners = points[triangles]
+            facing = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+            # The letters' face, as the model etches it, each turned the same way round.
+            face = corners[np.abs(facing[:, 2]) > 0.5 * np.linalg.norm(facing, axis=1)][:, :, :2]
+            turn = (face[:, 1, 0] - face[:, 0, 0]) * (face[:, 2, 1] - face[:, 0, 1]) - (
+                face[:, 1, 1] - face[:, 0, 1]) * (face[:, 2, 0] - face[:, 0, 0])
+            face[turn < 0] = face[turn < 0][:, ::-1]
+            marks = face
+    except (RuntimeError, ValueError):
+        pass
+    for key in guide.keys:
+        kind = "twist" if key.kind == "twist" else "tray" if key.check else "press"
+        keys_at.setdefault(int(key.bridge), []).append((key.name, kind))
+    return {
+        "loops": outline_loops(mesh.points, mesh.triangles),
+        "holes": np.asarray(stock.hole_centres_mm, dtype=float)[:, :2],
+        "first": int(first),
+        "count": int(asset.hole_count),
+        "seat_mm": float(getattr(stock, "seat_diameter_mm", 0.0) or 0.0),
+        "marks": [dict(m) for m in (stock.marking or ())],
+        "mark_triangles": marks,
+        "colour": tuple(getattr(stock, "colour", (0.7, 0.7, 0.7))),
+        "keys_at": keys_at,
+    }
+
+
+def step_pictures(instructions, guide, scene, plate_colour) -> dict:
+    """A picture for each step that has one, by step number: each key with the plate on
+    it at its stop, and the plate as finished. ``scene(key, done)`` gives the rehearsal's
+    ``(key mesh, head mesh, plate points, plate triangles)``. A picture that cannot be
+    drawn is left out, and the step is written without it."""
+    from .render.convert import triangles_to_polydata
+    from .render.instruction_pictures import key_picture, plate_picture
+
+    pictures = {}
+    for step in instructions.steps:
+        try:
+            if step.key_index is not None:
+                key = guide.keys[step.key_index]
+                solid, head, points, triangles = scene(key, False)
+                view = "press" if step.kind == "press" else "tray"
+                pictures[step.number] = key_picture(
+                    solid, head, triangles_to_polydata(points, triangles), plate_colour, view
+                )
+            elif step.kind == "finish":
+                _, _, points, triangles = scene(None, True)
+                pictures[step.number] = plate_picture(triangles_to_polydata(points, triangles), plate_colour)
+        except (RuntimeError, ValueError):
+            pictures[step.number] = None
+    return pictures
+
+
+def write_bending_instructions(path: str | Path, guide, asset, stock=None, first: int = 0,
+                               scene=None, files: dict | None = None) -> Path:
+    """The written guide to the bend keys, as a PDF: what each printed piece is and what
+    to do with it, in order, with the plate drawn at full size and, given ``scene`` (see
+    :func:`step_pictures`), a picture of each step."""
+    from .bending_instructions import build_instructions
+    from .render.instructions_pdf import write_instructions_pdf
+
+    stock = stock or asset
+    instructions = build_instructions(guide, asset, stock, first, files)
+    pictures = step_pictures(instructions, guide, scene, getattr(asset, "colour", (0.7, 0.7, 0.7))) if scene else {}
+    centres = np.asarray(stock.hole_centres_mm, dtype=float)
+    along = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(centres, axis=0), axis=1))])
+    return write_instructions_pdf(
+        path, instructions, plate_drawing(guide, asset, stock, first), pictures, guide.stock_distances, along
+    )
 
 
 def fibula_plan_lines(graft) -> list[str]:

@@ -144,6 +144,19 @@ class Family:
     #: The screws the plate takes, mm, and how that is known.
     screw_mm: float = 2.0
     screw_basis: str = ""
+    #: Per layout suffix, the maker's catalogue number (REF) for that length.
+    refs: dict = field(default_factory=dict)
+    #: A round-bottomed groove across each bridge on the bone face:
+    #: ``(depth, length along the plate)``, mm.
+    bone_groove_mm: tuple[float, float] | None = None
+    #: The outer face is flat over a band this wide down the plate's middle, and
+    #: its lobes fall away from the band to their rims by ``flank_drop_mm``.
+    outer_band_mm: float | None = None
+    flank_drop_mm: float = 0.0
+    #: Per layout suffix, what the maker marks on the outer face over a bridge:
+    #: ``(text, bridge, cap height mm)``, bridge ``i`` lying between holes
+    #: ``i + 1`` and ``i + 2``; upright with hole 1 to the left.
+    bridge_marks: dict = field(default_factory=dict)
 
 
 def working_bend_limit(section: Section, pitch_mm: float, material_id: str) -> float:
@@ -307,19 +320,21 @@ def _kls_families() -> tuple[Family, ...]:
         detail = "" if kind == "straight" else f" {pattern}, {g['total']:.0f}\u00b0" if len(runs[0]) > 1 else f", {g['total']:.0f}\u00b0"
         shape = f"{g['line']}, {kind}{detail}{sides}, {t:.1f} mm profile"
         slug = re.sub(r"[^a-z0-9]+", "-", f"{g['line']} {t:g} {kind} {pattern} {g['total']:.0f} {g['side']}".lower()).strip("-")
-        layouts, path = [], {}
+        layouts, path, refs = [], {}, {}
         for d, headings, article, layout in designs:
             gaps = np.asarray(d["gaps"], dtype=float)
             even = np.abs(gaps - pitch) < 0.15 * pitch
             # Gaps the drawing shows longer than the pitch (across a bend, or
             # a bar between holes) are kept as drawn.
             suffix = f"{d['holes']}h"
+            refs[suffix] = f"{article}-09"
             x = np.concatenate([[0.0], np.cumsum(np.where(even, pitch, gaps))])
             layouts.append((suffix, tuple(float(v) for v in x)))
             # A straight plate is made straight: the drawing's scatter of a few
             # tenths of a degree is the measurement's, not the plate's.
             path[suffix] = tuple(0.0 * headings) if kind == "straight" else tuple(float(v) for v in headings)
         articles = ", ".join(f"{x[2]}-09 ({x[0]['holes']} holes)" for x in designs)
+        photographed = g["line"] == "Reconstruction plate 2.7" and kind == "straight" and t == 3.0
         families.append(Family(
             family=f"levelone-{slug}",
             name=shape,
@@ -333,6 +348,7 @@ def _kls_families() -> tuple[Family, ...]:
                 f"lobe ({lobe:.2f} mm), waist ({waist:.2f} mm), bore ({bore:.2f} mm) and the in-plane "
                 f"shape measured off the 1:1 drawing, the edge taken at the middle of the drawn line; "
                 f"plate profile {t:g} mm as listed. The seat diameter is estimated.",
+                *((PHOTOGRAPHED_RECON_2_7,) if photographed else ()),
             ),
             min_bend_radius_mm=15.0 if t >= 3.0 else 10.0 if t >= 2.0 else 6.0,
             notes=(
@@ -353,8 +369,35 @@ def _kls_families() -> tuple[Family, ...]:
                 "KLS Martin 90-442-02-04 (pp. 10-11, 28-29): 2.0 mm angular-stable screws; 2.3 mm "
                 "emergency screws."
             ),
+            refs=refs,
+            bone_groove_mm=RECON_2_7_GROOVE_MM if photographed else None,
+            outer_band_mm=round(waist, 2) if photographed else None,
+            flank_drop_mm=RECON_2_7_FLANK_DROP_MM if photographed else 0.0,
+            bridge_marks={"20h": RECON_2_7_20H_MARKS} if photographed else {},
         ))
     return tuple(families)
+
+
+#: What photographs of a 50-794-20-09 plate show that the drawings do not. The
+#: bone face is blasted round each hole, with a smooth round-bottomed groove right
+#: across each bridge, 2.4 mm long by the hole pitch in the same photograph; its
+#: depth does not show, and 0.4 mm is an estimate (it must be at least about
+#: 0.25 mm for the bridge to bend before the ring round a hole does). The outer
+#: face is flat over a band as wide as the waist, and each lobe falls away from it
+#: to its rim; 0.5 mm is an estimate of that fall. It is marked L over the bridge
+#: between holes 3 and 4, R between holes 17 and 18, and a boxed 3.0 with a double
+#: arrow, the profile, between holes 10 and 11: upright and reading along the
+#: plate with the L to the left, the L and R about 4 mm tall across it, the 3.0
+#: about 1.7 mm. The box and arrow are left out.
+RECON_2_7_GROOVE_MM = (0.4, 2.4)
+RECON_2_7_FLANK_DROP_MM = 0.5
+RECON_2_7_20H_MARKS = (("L", 2, 4.0), ("3.0", 9, 1.7), ("R", 16, 4.0))
+PHOTOGRAPHED_RECON_2_7 = (
+    "Photographs of a 50-794-20-09 plate: the bone face's groove across each bridge, 2.4 mm long "
+    "(its depth, 0.4 mm, estimated); the outer face flat over a band as wide as the waist, the lobes "
+    "falling away from it (by an estimated 0.5 mm at the rim); the L, 3.0 and R marked over the "
+    "bridges between holes 3-4, 10-11 and 17-18 of the 20-hole plate."
+)
 
 
 MEDARTIS_DATA = Path(__file__).resolve().parent / "data" / "medartis_modus2.json"
@@ -720,6 +763,76 @@ def _raise_segments(points, shape: PlateShape, bridge_mm: float, length_mm: floa
     return out
 
 
+def _groove_bone_face(points, shape: PlateShape, depth_mm: float, length_mm: float):
+    """A round-bottomed groove ``depth_mm`` deep and ``length_mm`` long across each
+    bridge on the bone face. The half of the section toward the bone is compressed
+    toward the middle, so the mesh stays watertight and the outer face is untouched."""
+    xs = np.asarray(shape.hole_x_mm, dtype=float)
+    if len(xs) < 2 or depth_mm <= 0.0:
+        return points
+    half = 0.5 * length_mm
+    radius = (half * half + depth_mm * depth_mm) / (2.0 * depth_mm)
+    mids = 0.5 * (xs[:-1] + xs[1:])
+    u = np.min(np.abs(points[:, 0][:, None] - mids[None, :]), axis=1)
+    lift = np.where(u < half, np.sqrt(np.maximum(radius * radius - u * u, 0.0)) - (radius - depth_mm), 0.0)
+    lift = np.clip(lift, 0.0, depth_mm)
+    t = shape.thickness_mm
+    out = points.copy()
+    below = out[:, 2] < 0.0
+    out[below, 2] *= 1.0 - 2.0 * lift[below] / t
+    return out
+
+
+def _fall_lobes(points, shape: PlateShape, band_mm: float, drop_mm: float):
+    """The outer face flat over a band ``band_mm`` wide down the plate's middle, each
+    lobe falling away from it in a straight flank to ``drop_mm`` lower at its rim.
+    The half of the section toward the outer face is compressed toward the middle."""
+    reach = 0.5 * shape.width_mm - 0.5 * band_mm
+    if reach <= 0.0 or drop_mm <= 0.0:
+        return points
+    share = np.clip((np.abs(points[:, 1]) - 0.5 * band_mm) / reach, 0.0, 1.0)
+    out = points.copy()
+    above = out[:, 2] > 0.0
+    out[above, 2] *= 1.0 - 2.0 * drop_mm * share[above] / shape.thickness_mm
+    return out
+
+
+#: How far a mark over a bridge keeps off the screw seats either side, mm: a laser mark
+#: is on the flat of the face, not on a seat's cone.
+MARK_CLEAR_OF_SEAT_MM = 0.3
+
+
+def bridge_mark_anchors(shape: PlateShape, marks) -> list[dict]:
+    """Letters over bridges on the outer face, each centred on its bridge, upright
+    and reading along +x: ``marks`` as ``(text, bridge, cap height mm)``."""
+    xs = np.asarray(shape.hole_x_mm, dtype=float)
+    anchors = []
+    for text, bridge, height in marks:
+        if not 0 <= bridge < len(xs) - 1:
+            raise ValueError(f"no bridge {bridge} on a {len(xs)}-hole plate")
+        glyphs = vtk.vtkVectorText()
+        glyphs.SetText(text)
+        glyphs.Update()
+        x0, x1, y0, y1, _, _ = glyphs.GetOutput().GetBounds()
+        # build_marking scales the glyphs' own height to the cap height asked for;
+        # a mark longer than the bridge's free run is made smaller, still centred,
+        # and kept off the seats' cones either side.
+        room = float(xs[bridge + 1] - xs[bridge] - shape.hole.seat_diameter_mm - 2.0 * MARK_CLEAR_OF_SEAT_MM)
+        height = min(float(height), room * (y1 - y0) / max(x1 - x0, 1e-6))
+        scale = height / max(y1 - y0, 1e-6)
+        middle = 0.5 * (xs[bridge] + xs[bridge + 1])
+        anchors.append({
+            "text": text,
+            "origin": [round(float(middle - 0.5 * (x0 + x1) * scale), 6),
+                       round(float(-0.5 * (y0 + y1) * scale), 6), shape.thickness_mm / 2.0],
+            "along": [1.0, 0.0, 0.0],
+            "outward": [0.0, 0.0, 1.0],
+            "height_mm": round(height, 4),
+            "max_length_mm": round(room, 4),
+        })
+    return anchors
+
+
 def build(family: Family, suffix: str, hole_x):
     s = family.section
     xs = np.asarray(hole_x, dtype=float)
@@ -746,12 +859,17 @@ def build(family: Family, suffix: str, hole_x):
     points, triangles = flat_solid(shape)
     if family.bridge_thickness_mm is not None:
         points = _raise_segments(points, shape, family.bridge_thickness_mm, family.bridge_length_mm)
+    if family.bone_groove_mm is not None:
+        points = _groove_bone_face(points, shape, *family.bone_groove_mm)
+    if family.outer_band_mm is not None:
+        points = _fall_lobes(points, shape, family.outer_band_mm, family.flank_drop_mm)
     xs = np.asarray(shape.hole_x_mm)
     holes = np.column_stack([xs, np.zeros(len(xs)), np.zeros(len(xs))])
     axes = np.tile([0.0, 0.0, 1.0], (len(xs), 1))
 
     # A modelled plate carries only what its maker etches on it.
     anchors = marking_anchors(shape, family.marking, family.marking_height_mm)
+    anchors += bridge_mark_anchors(shape, family.bridge_marks.get(suffix, ()))
     headings = family.path_headings.get(suffix)
     if family.preform or headings is not None:
         if headings is not None:
@@ -858,6 +976,15 @@ def entry(family: Family, suffix: str, shape, points, triangles, holes, axes, an
         },
         "marking": anchors,
         "code": f"{family.code}-{suffix.upper()}",
+        **({"ref": family.refs[suffix]} if suffix in family.refs else {}),
+        **(
+            {"bone_groove": {"depth_mm": family.bone_groove_mm[0], "length_mm": family.bone_groove_mm[1]}}
+            if family.bone_groove_mm is not None else {}
+        ),
+        **(
+            {"outer_band": {"width_mm": family.outer_band_mm, "flank_drop_mm": family.flank_drop_mm}}
+            if family.outer_band_mm is not None else {}
+        ),
         "provenance": PROVENANCE,
         "licence": LICENCE,
         "audit": audit,

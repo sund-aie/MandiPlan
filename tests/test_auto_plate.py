@@ -19,6 +19,7 @@ from mandiplan.geometry.auto_plate import (
     SCREWS_PER_SIDE,
     advise_holes,
     course_from_neck,
+    end_for_end,
     jaw_route,
     judge_plate,
     place_chain,
@@ -107,6 +108,25 @@ def test_a_plate_is_centred_on_the_resection_with_the_same_holes_each_side(jaw, 
     centre = 0.5 * (placed.arcs_mm[0] + placed.arcs_mm[-1])
     assert centre == pytest.approx(middle, abs=PITCH)
     np.testing.assert_allclose(np.linalg.norm(np.diff(placed.points, axis=0), axis=1), PITCH, atol=0.05)
+
+
+def test_a_plate_turned_end_for_end_lies_on_the_same_places(jaw, route):
+    """Numbered from its other end, the same holes on the same bone, and it slides from
+    there the same: only its hole 1 has changed ends."""
+    frames, _ = jaw
+    middle = 0.4 * frames.length_mm
+    placed = place_chain(route, *_straight(12), (middle - 12.0, middle + 12.0))
+    turned = end_for_end(route, placed)
+    np.testing.assert_allclose(turned.points, placed.points[::-1])
+    np.testing.assert_allclose(turned.outward, placed.outward[::-1])
+    np.testing.assert_allclose(turned.arcs_mm, placed.arcs_mm[::-1])
+    assert turned.reversed is not placed.reversed
+    assert (turned.holes_before, turned.holes_after) == (placed.holes_before, placed.holes_after)
+    assert placement_centre(route, turned) == pytest.approx(placement_centre(route, placed), abs=1e-9)
+    # Placed again from where it lies, the way it now runs, it lies where it did.
+    again = place_chain(route, *_straight(12), (middle - 12.0, middle + 12.0),
+                        centre_at=placement_centre(route, turned), reverse=turned.reversed)
+    np.testing.assert_allclose(again.points, turned.points, atol=0.6)
 
 
 def test_with_no_resection_a_straight_plate_goes_round_the_chin(jaw, route):
