@@ -165,6 +165,7 @@ class View3D(QWidget):
         # style replaces its own handler, so everything else is handed back to it.
         self._plate_grab: tuple[int, int] | None = None
         self._plate_dragged = False
+        self._slide_anchor = None
         self._plate_picker = vtk.vtkCellPicker()
         self._plate_picker.SetTolerance(0.002)
         self._plate_picker.PickFromListOn()
@@ -1170,14 +1171,64 @@ class View3D(QWidget):
                 return
             self._plate_dragged = True
             self._press_at = None  # a drag, not a click
+            self._slide_anchor = self._anchor_slide(*self._plate_grab)
+        if self._slide_anchor is not None:
+            self._slide_by_mouse(x, y)
+            return
         point, ray = self._pointed_at(x, y)
         self.session.drag_plate_to(point, ray)
+
+    #: A dragged plate moves along the jaw by as far as the mouse moves along the jaw's
+    #: way on the screen, as a slider's handle does: it neither jumps to whatever bone
+    #: is under the cursor nor leaves the jaw. Round the arch that way turns, so it is
+    #: read again every so many millimetres.
+    SLIDE_REANCHOR_MM = 8.0
+    #: Within this of the midline a dragged plate stops on it, mm.
+    MIDLINE_DETENT_MM = 1.0
+    #: Where the jaw runs nearly into the screen a millimetre along it is fewer pixels
+    #: than this, and the plate follows the cursor onto the bone instead.
+    SLIDE_MIN_PX_PER_MM = 0.4
+
+    def _display_of(self, point) -> np.ndarray:
+        self.renderer.SetWorldPoint(*(float(v) for v in point), 1.0)
+        self.renderer.WorldToDisplay()
+        return np.array(self.renderer.GetDisplayPoint()[:2], dtype=float)
+
+    def _anchor_slide(self, x: int, y: int):
+        """Where a slide by the mouse starts: the mouse, the plate's place along the jaw
+        (mm from the midline), and the screen's pixels for each millimetre towards the
+        patient's left there. None where the jaw runs into the screen."""
+        slide = self.session.plate_slide()
+        if slide is None:
+            return None
+        a = slide.at_mm if slide.at_mm + 1.0 <= slide.high_mm else slide.at_mm - 1.0
+        here, ahead = self.session.slide_point(a), self.session.slide_point(a + 1.0)
+        if here is None or ahead is None:
+            return None
+        per_mm = self._display_of(ahead) - self._display_of(here)
+        if float(np.linalg.norm(per_mm)) < self.SLIDE_MIN_PX_PER_MM:
+            return None
+        return float(x), float(y), slide.at_mm, per_mm
+
+    def _slide_by_mouse(self, x: int, y: int) -> None:
+        x0, y0, at0, per_mm = self._slide_anchor
+        moved = np.array([x - x0, y - y0], dtype=float)
+        at = at0 + float(moved @ per_mm) / float(per_mm @ per_mm)
+        slide = self.session.plate_slide()
+        if slide is not None and abs(at) < self.MIDLINE_DETENT_MM and slide.low_mm <= 0.0 <= slide.high_mm:
+            at = 0.0
+        self.session.slide_plate_to(at, settle=False)
+        if abs(at - at0) > self.SLIDE_REANCHOR_MM:
+            anchor = self._anchor_slide(x, y)
+            if anchor is not None:
+                self._slide_anchor = anchor
 
     def _style_left_release(self, style, event) -> None:
         if self._plate_grab is None:
             style.OnLeftButtonUp()
             return
         self._plate_grab = None
+        self._slide_anchor = None
         if self._plate_dragged:
             self._plate_dragged = False
             self.session.end_plate_drag()

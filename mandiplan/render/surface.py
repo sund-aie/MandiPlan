@@ -63,6 +63,14 @@ class SurfaceExtractor:
         self._connectivity = vtk.vtkPolyDataConnectivityFilter()
         self._connectivity.SetInputConnection(self._contour.GetOutputPort())
         self._connectivity.SetExtractionModeToLargestRegion()
+        # The connectivity filter drops the other pieces' triangles but keeps
+        # every point of the contour: without this their points would still be
+        # read as the bone's surface wherever its points are used.
+        self._used = vtk.vtkCleanPolyData()
+        self._used.SetInputConnection(self._connectivity.GetOutputPort())
+        self._used.PointMergingOff()
+        self._used.ConvertPolysToLinesOff()
+        self._used.ConvertLinesToPointsOff()
 
         self._triangles = vtk.vtkTriangleFilter()
         self._triangles.PassLinesOff()
@@ -108,10 +116,10 @@ class SurfaceExtractor:
         has_points = self._contour.GetOutput().GetNumberOfPoints() > 0
         if keep_fraction is not None and has_points:
             self._select_significant(keep_fraction)
-            self._triangles.SetInputConnection(self._connectivity.GetOutputPort())
+            self._triangles.SetInputConnection(self._used.GetOutputPort())
         elif largest_component and has_points:
             self._connectivity.SetExtractionModeToLargestRegion()
-            self._triangles.SetInputConnection(self._connectivity.GetOutputPort())
+            self._triangles.SetInputConnection(self._used.GetOutputPort())
         else:
             self._triangles.SetInputConnection(self._contour.GetOutputPort())
         self._normals.Update()

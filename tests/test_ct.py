@@ -372,6 +372,23 @@ def test_only_a_volume_made_from_thick_slices_is_drawn_smoothed():
     assert mesh_volume_mm3(smooth) == pytest.approx(spec.volume_mm3, rel=0.03)
 
 
+def test_a_surface_holds_only_the_points_of_the_piece_it_keeps():
+    """A speck beside the bone is dropped, its points with it: wherever the
+    surface's points are read as the bone's, the speck is not among them."""
+    from vtkmodules.util.numpy_support import vtk_to_numpy
+
+    from mandiplan.render.surface import SurfaceExtractor
+
+    array = np.full((40, 40, 60), -1000.0, dtype=np.float32)
+    array[10:30, 10:30, 5:35] = 1000.0  # the bone
+    array[18:21, 18:21, 45:48] = 1000.0  # a speck beside it
+    surface = SurfaceExtractor(Volume(array, np.array([0.5, 0.5, 0.5]), np.zeros(3))).update(0.0)
+    points = vtk_to_numpy(surface.GetPoints().GetData())
+    used = np.unique(vtk_to_numpy(surface.GetPolys().GetConnectivityArray()))
+    assert len(used) == len(points)
+    assert points[:, 0].max() < 0.5 * 36
+
+
 def test_a_cranial_wall_rising_from_the_zygoma_stays_skull(tmp_path):
     """A field of view up to the vertex: the coronoid touches the zygomatic
     arch, and the temporal wall rises from it. Cut by the box worked in, the

@@ -24,9 +24,11 @@ of the resection, on how little bending in the plane of the plate it asks for
 (which is what finds the angle of the jaw for a preformed angle plate, and the
 right side for a left or right one), and on keeping every hole on the jaw.
 
-**Dragged.** The operator can take the plate and drag it along the jaw: it is then
-centred where it was left, on the same route, the same way round, and stays there
-when the cuts or the jaw change, until it is placed automatically again.
+**Dragged or slid.** The operator can take the plate and drag it along the jaw, or
+slide it with a slider: it is then centred where it was left, on the same route, the
+same way round, and stays there when the cuts or the jaw change, until it is placed
+automatically again. The slider runs between the two places where the plate's end hole
+reaches an end of the route, and reads in millimetres along the bone from the midline.
 
 **The screws.** Next to a cut, a screw needs bone round it: holes too close to
 the cut, over the gap, off the bone or facing it badly get none. Of the rest,
@@ -403,16 +405,67 @@ def place_chain(
             # Longer than the jaw: centred, its ends running straight on past the route's.
             starts = [0.5 * room]
         elif centre_at is not None:
-            starts = [_start_centred(points, spacings, centre_wanted, room)]
+            starts = [_start_centred(points, spacings, centre_wanted)]
         else:
             # Slide through everywhere the plate lies wholly on the route.
-            last_start = float(np.interp(room, along, index))
+            last_start = _last_start(points, spacings)
             starts = np.arange(0.0, last_start + 1e-9, 2.0)
         for start in starts:
             placed = _chain_at(route, way, float(start), spacings, own_turns, defect, min_holes, centre_wanted)
             if best is None or placed.score < best.score:
                 best = placed
     return best
+
+
+def slide_range(route: JawRoute, spacings: np.ndarray, reverse: bool = False) -> tuple[float, float] | None:
+    """How far a plate with its holes ``spacings`` apart can slide along ``route``, every
+    hole on it, ``reverse`` round: the arc positions, on the same curve as ``route.s``,
+    of its middle at either end. None if it is as long as the route, and cannot slide."""
+    spacings = np.asarray(spacings, dtype=float).ravel()
+    samples = len(route.s)
+    if samples < 2 or not len(spacings):
+        return None
+    points = route.points[::-1] if reverse else route.points
+    arcs = route.s[::-1] if reverse else route.s
+    along = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(points, axis=0), axis=1))])
+    room = float(along[-1]) - float(spacings.sum())
+    if room <= 0:
+        return None
+    index = np.arange(samples)
+    ends = []
+    for start in (0.0, _last_start(points, spacings)):
+        positions = _walk_chain(points, start, spacings, ROUTE_STEP_MM)
+        ends.append(float(np.interp(0.5 * (positions[0] + positions[-1]), index, arcs)))
+    return min(ends), max(ends)
+
+
+def placement_centre(route: JawRoute, placement: Placement) -> float:
+    """Where a placed plate's middle is: the arc position, on the same curve as
+    ``route.s``, that ``place_chain`` is given as ``centre_at`` to put it there again."""
+    arcs = route.s[::-1] if placement.reversed else route.s
+    middle = 0.5 * (float(placement.positions[0]) + float(placement.positions[-1]))
+    return float(np.interp(middle, np.arange(len(arcs)), arcs))
+
+
+def route_along(route: JawRoute) -> np.ndarray:
+    """How far along the bone each station of ``route`` is from its first, mm: the way a
+    plate on it travels, longer than the arch curve's own round the outside of a bend."""
+    return np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(route.points, axis=0), axis=1))])
+
+
+def route_midline(route: JawRoute, point, normal) -> float:
+    """The arc position where ``route`` crosses the midline, the plane through ``point``
+    square to ``normal``: between its stations, the crossing nearest its middle; its
+    middle if it does not cross."""
+    side = (route.points - np.asarray(point, dtype=float)) @ np.asarray(normal, dtype=float)
+    middle = len(side) // 2
+    crossings = np.flatnonzero(np.sign(side[:-1]) * np.sign(side[1:]) <= 0)
+    if not len(crossings):
+        return float(route.s[middle])
+    i = int(crossings[np.argmin(np.abs(crossings - middle))])
+    step = float(side[i + 1] - side[i])
+    t = 0.5 if abs(step) < 1e-12 else float(np.clip(-side[i] / step, 0.0, 1.0))
+    return float(route.s[i] + t * (route.s[i + 1] - route.s[i]))
 
 
 def route_position(route: JawRoute, point=None, ray=None) -> float | None:
@@ -437,11 +490,25 @@ def route_position(route: JawRoute, point=None, ray=None) -> float | None:
     return float(route.s[front[int(np.argmin(off[front]))]])
 
 
-def _start_centred(points: np.ndarray, spacings: np.ndarray, centre: float, room: float) -> float:
+def _last_start(points: np.ndarray, spacings: np.ndarray) -> float:
+    """The furthest route sample a chain of holes can start at with its last hole still
+    on the route. Its holes are straight ``spacings`` apart, chords of a route that
+    curves: the chain takes a little more of the route than its spacings add up to."""
+    along = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(points, axis=0), axis=1))])
+    end = len(points) - 1
+    start = float(np.interp(float(along[-1]) - float(np.sum(spacings)), along, np.arange(len(points))))
+    for _ in range(8):
+        over = float(_walk_chain(points, start, spacings, ROUTE_STEP_MM)[-1]) - end
+        if over <= 0.0:
+            break
+        start = max(start - over - 1e-3, 0.0)
+    return start
+
+
+def _start_centred(points: np.ndarray, spacings: np.ndarray, centre: float) -> float:
     """The route sample a chain of holes starts at, for its middle to be at sample
     ``centre``, or as near as it can be with the chain on the route."""
-    along = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(points, axis=0), axis=1))])
-    last_start = float(np.interp(room, along, np.arange(len(points))))
+    last_start = _last_start(points, spacings)
     start = float(np.clip(centre - 0.5 * float(spacings.sum()) / ROUTE_STEP_MM, 0.0, last_start))
     for _ in range(6):
         positions = _walk_chain(points, start, spacings, ROUTE_STEP_MM)

@@ -98,6 +98,8 @@ CAGE_PINS = 2
 #: Where a joint's two cuts close in on each other above the bone, the walls of
 #: its window stop while it is still this much wider than a slot, mm.
 WINDOW_OPEN_MM = 0.5
+#: How far a blade's far face stays from the other cut's wall in a window, mm.
+WINDOW_CLEAR_MM = 0.25
 #: Bone of its own piece kept round a drill's whole path through the bone, mm.
 DRILL_BONE_MM = 1.5
 #: A drill leaning further than this from the guide's face is not guided there:
@@ -182,6 +184,11 @@ def bone_distance(volume, fibula, threshold: float, lo, hi, step: float) -> Grid
     resample.SetDefaultPixelValue(float(np.min(bone.array)))
     fine = resample.Execute(image)
     mask = sitk.BinaryThreshold(fine, lowerThreshold=float(threshold), upperThreshold=1e12, insideValue=1, outsideValue=0)
+    # The fibula alone, as its surface is: the largest piece. Specks of soft
+    # tissue just over the threshold beside it (a contrast-filled vessel, a
+    # fascia, noise) are pieces of their own, and a guide would wrap each one.
+    pieces = sitk.RelabelComponent(sitk.ConnectedComponent(mask, True), sortByObjectSize=True)
+    mask = sitk.Cast(pieces == 1, sitk.sitkUInt8)
     distance = sitk.SignedMaurerDistanceMap(
         mask, insideIsPositive=False, squaredDistance=False, useImageSpacing=True
     )
@@ -242,26 +249,77 @@ class Opening:
     def _frame(self):
         """A window's own measure across: one for both its cuts (each cut's slot
         length along its own plane would cut the other's short at the ends,
-        where the two planes turn from each other); its middle; its way out."""
+        where the two planes turn from each other); its middle; its way out.
+
+        Its ends stand square to both cuts' ways out of the bone. A cut that
+        leans across as well as along the bone has a way out that drifts
+        across as it rises; ends square to the mean of the two cuts' measures
+        would let that drift carry the blade into an end wall above the bone."""
         a, b = self.cuts
         # The two cuts face opposite ways, so their measures across run opposite.
         sign = 1.0 if float(a.across @ b.across) >= 0.0 else -1.0
-        across = _unit(a.across + sign * b.across)
+        across = a.across + sign * b.across
+        first = a.travel
+        second = b.travel - float(b.travel @ first) * first
+        across = across - float(across @ first) * first
+        if np.linalg.norm(second) > 1e-3:
+            second = second / np.linalg.norm(second)
+            across = across - float(across @ second) * second
+        across = _unit(across)
         middle = 0.5 * ((a.point + a.centre * a.across) + (b.point + b.centre * b.across))
         travel = _unit(a.travel + b.travel)
         return across, middle, travel
 
     def half_span(self) -> float:
-        """Half its length across: far enough for its cut's slot, or both."""
+        """Half its length across: far enough for its cut's slot, or both, the
+        slot's whole width and not only its kept wall."""
         if not self.is_window:
             return self.cuts[0].half_span
         across, middle, _ = self._frame()
         reach = 0.0
         for cut in self.cuts:
             for sign in (-1.0, 1.0):
-                end = cut.point + (cut.centre + sign * cut.half_span) * cut.across
-                reach = max(reach, abs(float((end - middle) @ across)))
+                for n in (0.0, cut.slot_mm):
+                    end = cut.point + (cut.centre + sign * cut.half_span) * cut.across + n * cut.normal
+                    reach = max(reach, abs(float((end - middle) @ across)))
         return reach + 0.5
+
+    def corners(self) -> np.ndarray:
+        """The corners of its walls' outline, (n, 3): what a box round the guide
+        must hold, however the walls lean."""
+        if not self.is_window:
+            cut = self.cuts[0]
+            return np.array([
+                cut.point + n * cut.normal + (cut.centre + y) * cut.across + t * cut.travel
+                for n in (-WALL_MM, cut.slot_mm + WALL_MM)
+                for y in (-(cut.half_span + WALL_MM), cut.half_span + WALL_MM)
+                for t in (0.0, cut.top)
+            ])
+        a, b = self.cuts
+        across, middle, travel = self._frame()
+        reach = self.half_span() + WALL_MM
+        # The walls are where -n_a <= W, -n_b <= W, |y| <= reach and 0 <= t <= top:
+        # each corner is where three of those bounds meet and the rest hold.
+        normals = np.array([-a.normal, -b.normal, across, -across, -travel, travel])
+        offsets = np.array([
+            WALL_MM - float(a.normal @ a.point),
+            WALL_MM - float(b.normal @ b.point),
+            reach + float(across @ middle),
+            reach - float(across @ middle),
+            -float(travel @ middle),
+            self.top() + float(travel @ middle),
+        ])
+        out = []
+        for i in range(6):
+            for j in range(i + 1, 6):
+                for k in range(j + 1, 6):
+                    rows = normals[[i, j, k]]
+                    if abs(float(np.linalg.det(rows))) < 1e-9:
+                        continue
+                    point = np.linalg.solve(rows, offsets[[i, j, k]])
+                    if np.all(normals @ point <= offsets + 1e-6):
+                        out.append(point)
+        return np.array(out)
 
     def field(self, points: np.ndarray) -> np.ndarray:
         """Negative inside the opening: the saw's way through the guide."""
@@ -285,10 +343,48 @@ class Opening:
         nb = (points - b.point) @ b.normal
         y = (points - middle) @ across
         t = (points - middle) @ travel
-        top = max(a.top, b.top)
         return np.maximum.reduce(
-            (-WALL_MM - na, -WALL_MM - nb, np.abs(y) - (self.half_span() + WALL_MM), -t, t - top)
+            (-WALL_MM - na, -WALL_MM - nb, np.abs(y) - (self.half_span() + WALL_MM), -t, t - self.top())
         )
+
+    def top(self) -> float:
+        """How far out its walls stand, from the line: a slot's its tower's; a
+        window's, along its own way out from its middle, as high as the higher
+        of its cuts' towers, each measured along its own way out."""
+        if not self.is_window:
+            return self.cuts[0].top
+        _, middle, travel = self._frame()
+        return max(float((c.point + c.centre * c.across + c.top * c.travel - middle) @ travel) for c in self.cuts)
+
+    def stop_below_crossing(self, margin: float) -> None:
+        """Lower a window's walls below where its two cuts cross: past that line
+        each cut's plane runs into the other's wall, and a blade pressed to one
+        cut's wall would catch on the other's. Each cut is followed out from the
+        bone at both ends of its slot, the blade's far face kept ``margin`` on
+        the open side of the other cut. Where they cross at the bone already, or
+        never, there is nothing to lower."""
+        if not self.is_window:
+            return
+        _, middle, travel = self._frame()
+        stop = self.top()
+        for cut, other in (self.cuts, self.cuts[::-1]):
+            # The blade's far face lies its slot's width off its kept wall.
+            need = margin + cut.slot_mm * max(0.0, -float(cut.normal @ other.normal))
+            closing = float(cut.travel @ other.normal)
+            if closing >= 0.0:
+                continue
+            for sign in (-1.0, 1.0):
+                end = cut.point + (cut.centre + sign * cut.half_span) * cut.across
+                open_ = float((end - other.point) @ other.normal)
+                t = (open_ - need) / -closing
+                if t <= 0.0:
+                    continue
+                stop = min(stop, float((end + t * cut.travel - middle) @ travel))
+        if stop >= self.top():
+            return
+        for cut in self.cuts:
+            base = float((cut.point + cut.centre * cut.across - middle) @ travel)
+            cut.top = min(cut.top, max(stop - base, 0.0) / max(float(cut.travel @ travel), 0.5))
 
     def ball(self) -> tuple[np.ndarray, float]:
         """A ball holding its walls, and the shell and bone under them."""
@@ -296,7 +392,7 @@ class Opening:
             return self.cuts[0].ball()
         a, b = self.cuts
         across, middle, travel = self._frame()
-        top = max(a.top, b.top)
+        top = self.top()
         wide = float(np.linalg.norm(a.point - b.point)) + top + 2.0 * WALL_MM + max(a.slot_mm, b.slot_mm)
         radius = np.sqrt((self.half_span() + WALL_MM) ** 2 + (0.5 * top) ** 2 + wide**2)
         return middle + 0.5 * top * travel, float(radius) + 2.0
@@ -481,7 +577,15 @@ class FibulaGuide:
             for x in (-wide, reach)
             for y in (-wide, wide)
         ]
-        return np.min(corners, axis=0), np.max(corners, axis=0)
+        lo, hi = np.min(corners, axis=0), np.max(corners, axis=0)
+        # Walls lean with their cuts and sleeves with their drills: where they
+        # reach past that, the box reaches with them, or they would be cut flat.
+        reaching = [opening.corners() for opening in self.openings]
+        for drill in self.drills:
+            ends = drill.point + np.outer([drill.entry, drill.top], drill.direction)
+            reaching.append(np.vstack([ends - drill.sleeve_radius, ends + drill.sleeve_radius]))
+        reaching = np.vstack(reaching)
+        return np.minimum(lo, reaching.min(axis=0) - 1.0), np.maximum(hi, reaching.max(axis=0) + 1.0)
 
 
 @dataclass(eq=False)
@@ -647,6 +751,9 @@ def plan_guide(
                     for cut in (a, b):
                         outer = float(((facing - cut.point) @ side).max())
                         cut.top = min(cut.top, (outer + cap) / max(float(cut.travel @ side), 0.5))
+            # Measured over the bone, that may still leave the walls past where
+            # the cuts cross at an end of the window, beyond the bone's edge.
+            openings[-1].stop_below_crossing(WINDOW_CLEAR_MM)
     if kind != "cage":
         openings.append(Opening((cuts[-1],)))
     # Along the axis: from below the lowest tower to above the highest; a cage

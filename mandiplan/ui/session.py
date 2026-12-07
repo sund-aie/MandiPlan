@@ -45,9 +45,13 @@ from ..geometry.auto_plate import (
     jaw_route,
     judge_plate,
     place_chain,
+    placement_centre,
     plate_turns,
     recommend_length,
+    route_along,
+    route_midline,
     route_position,
+    slide_range,
 )
 from ..geometry.plate_bend import (
     BentPlate,
@@ -119,6 +123,16 @@ class PlateSettings:
 
 
 @dataclass
+class PlateSlide:
+    """The plate the plan placed, as its slider shows it: millimetres along the bone from
+    the midline, the patient's left positive."""
+
+    at_mm: float  # where its middle is
+    low_mm: float  # as far to the patient's right as it goes, all its holes on the jaw
+    high_mm: float  # as far to the patient's left
+
+
+@dataclass
 class _Snapshot:
     arch_seeds: list
     arch_source: str
@@ -135,6 +149,7 @@ class _Snapshot:
     plate_placement: object = None
     plate_route: object = None
     plate_course_notes: tuple = ()
+    plate_method: str = "auto"
 
 
 @dataclass
@@ -183,6 +198,8 @@ class Session(QObject):
     resection_changed = pyqtSignal()
     reconstruction_changed = pyqtSignal()
     plate_changed = pyqtSignal()
+    #: The plate is being slid or dragged along the jaw: where it is going has changed.
+    plate_sliding = pyqtSignal()
     guide_view_changed = pyqtSignal()
     mandible_changed = pyqtSignal()
     #: The reconstructed surface was edited by hand; only its shape changed.
@@ -311,6 +328,14 @@ class Session(QObject):
         self._drag_timer = QTimer(self)
         self._drag_timer.setSingleShot(True)
         self._drag_timer.timeout.connect(self._place_where_dragged)
+        # The slider's keys and step buttons come in bursts: the plate is fitted in full,
+        # keys and all, once they stop.
+        self._settle_timer = QTimer(self)
+        self._settle_timer.setSingleShot(True)
+        self._settle_timer.timeout.connect(self.end_plate_drag)
+        #: How the plate is put on the jaw: "auto", placed by the plan, then slid or
+        #: dragged along it; or "hand", along a path the operator draws on the bone.
+        self.plate_method = "auto"
         self._retained_by_hand = False
         self._trim_first = 0
         #: Whether this plate will do here, hole by hole. See ``geometry/auto_plate``.
@@ -411,6 +436,7 @@ class Session(QObject):
         self.plate_course_notes = []
         self.plate_centre_s = None
         self._plate_reversed = None
+        self.plate_method = "auto"
         self.fitted_hole_plan = None
         self.fitted_plate = None
         self.bent_plate = None
@@ -1385,6 +1411,7 @@ class Session(QObject):
             self.message.emit("Extract a bone surface before drawing a plate path.")
             return
         self._push_undo()
+        self.plate_method = "hand"
         if self.plate_auto:
             # Drawing by hand takes over from the automatic placement.
             self.plate_auto = False
@@ -1455,7 +1482,7 @@ class Session(QObject):
         return self.reconstructed_surface if self.reconstructed_surface is not None else self.surface
 
     #: What the plate panel says of a plate the operator dragged into place.
-    DRAGGED_NOTE = "Where you dragged it. Place this plate on the jaw again to let the plan choose."
+    DRAGGED_NOTE = "Where you slid it along the jaw. \u201cWhere the plan puts it\u201d lets the plan choose again."
 
     def place_plate_automatically(self, quiet: bool = False, forget_drag: bool = False) -> bool:
         """Put the chosen plate where it belongs: no clicks on the bone.
@@ -1468,6 +1495,7 @@ class Session(QObject):
         if forget_drag:
             self.plate_centre_s = None
             self._plate_reversed = None
+            self.plate_method = "auto"
         if self.volume is None:
             if not quiet:
                 self.message.emit("Open a scan first.")
@@ -1584,8 +1612,8 @@ class Session(QObject):
         """Whether the plate can be taken hold of and dragged: one the plan placed. A path
         drawn by hand is the operator's own, and stays as drawn."""
         return bool(
-            self.plate_auto and self.plate_points and self.plate_route is not None
-            and self.active_plate_asset is not None
+            self.plate_method == "auto" and self.plate_auto and self.plate_points
+            and self.plate_route is not None and self.active_plate_asset is not None
         )
 
     def begin_plate_drag(self) -> bool:
@@ -1614,6 +1642,7 @@ class Session(QObject):
         self.plate_centre_s = s
         if not self._drag_timer.isActive():
             self._drag_timer.start(self.DRAG_REFIT_MS)
+        self.plate_sliding.emit()
         return True
 
     def end_plate_drag(self) -> None:
@@ -1622,6 +1651,7 @@ class Session(QObject):
             return
         self._dragging_plate = False
         self._drag_timer.stop()
+        self._settle_timer.stop()
         self._place_where_dragged()
 
     def _place_where_dragged(self) -> bool:
@@ -1638,6 +1668,130 @@ class Session(QObject):
             return False
         self._plate_reversed = bool(placement.reversed)
         self._adopt_placement(route, placement, [self.DRAGGED_NOTE], active)
+        return True
+
+    # -- sliding the plate along the jaw -------------------------------------
+
+    #: After the last step of the slider's keys or buttons, the plate is fitted in full, ms.
+    SLIDE_SETTLE_MS = 400
+
+    def set_plate_method(self, method: str) -> None:
+        """How the plate is put on the jaw: "auto", placed by the plan and slid along the
+        jaw; or "hand", along a path drawn on the bone. Going back to the plan's placement
+        puts a drawn path aside, and undo brings it back."""
+        if method not in ("auto", "hand"):
+            raise ValueError(f"unknown way of placing the plate: {method!r}")
+        if method == self.plate_method:
+            return
+        self.end_plate_drag()
+        if method == "auto" and self.plate_points and not self.plate_auto:
+            # The path drawn is put aside, as it was: undo brings it back.
+            self._push_undo()
+        self.plate_method = method
+        if method == "auto":
+            if self.place_plate_automatically(quiet=True, forget_drag=True):
+                return
+        self.plate_changed.emit()
+
+    def place_plate_as_planned(self) -> bool:
+        """Let the plan place the plate again, forgetting where it was slid, dragged or
+        drawn: undo brings that back."""
+        if self.plate_centre_s is not None or (self.plate_points and not self.plate_auto):
+            self._push_undo()
+        return self.place_plate_automatically(forget_drag=True)
+
+    def _slide_frame(self):
+        """How the slider reads the plate's route: the distance along the bone of each
+        station, the arc position of the midline, +1 if the patient's left is up the
+        route (else -1), and the arc positions of the plate's middle at the two ends of
+        its run. The midline is the plane of symmetry if one was found, else the middle
+        of the route's run across. Worked out once for each route, plate and way round."""
+        route, active, placement = self.plate_route, self.active_plate_asset, self.plate_placement
+        if route is None or active is None or placement is None:
+            return None
+        plane = self.symmetry_plane
+        # Held, not their ids: an id can come back on a new route once the old is gone.
+        key = (route, active, bool(placement.reversed), plane)
+        cached = getattr(self, "_slide_cache", None)
+        if cached is not None and all(a is b for a, b in zip(cached[0], key)):
+            return cached[1]
+        along = route_along(route)
+        if plane is not None:
+            point, normal = np.asarray(plane.point, dtype=float), np.asarray(plane.normal, dtype=float)
+        else:
+            x = route.points[:, 0]
+            point, normal = np.array([0.5 * (x.min() + x.max()), 0.0, 0.0]), np.array([1.0, 0.0, 0.0])
+        middle = route_midline(route, point, normal)
+        i = int(np.clip(np.searchsorted(route.s, middle), 0, len(route.s) - 1))
+        lo, hi = max(i - 5, 0), min(i + 5, len(route.s) - 1)
+        left = 1.0 if route.points[hi, 0] >= route.points[lo, 0] else -1.0
+        spacings = np.linalg.norm(np.diff(active.hole_centres_mm, axis=0), axis=1)
+        frame = (along, middle, left, slide_range(route, spacings, bool(placement.reversed)))
+        self._slide_cache = (key, frame)
+        return frame
+
+    def _slide_mm(self, s: float) -> float | None:
+        """Arc position ``s`` on the plate's route as the slider reads it: mm along the
+        bone from the midline, the patient's left positive."""
+        frame = self._slide_frame()
+        if frame is None:
+            return None
+        along, middle, left, _ = frame
+        route = self.plate_route
+        return left * (float(np.interp(s, route.s, along)) - float(np.interp(middle, route.s, along)))
+
+    def _slide_s(self, at_mm: float) -> float | None:
+        """The arc position on the plate's route ``at_mm`` along the bone from the midline."""
+        frame = self._slide_frame()
+        if frame is None:
+            return None
+        along, middle, left, _ = frame
+        route = self.plate_route
+        return float(np.interp(float(np.interp(middle, route.s, along)) + left * float(at_mm), along, route.s))
+
+    def plate_slide(self) -> PlateSlide | None:
+        """Where the plate the plan placed is along the jaw (while it is dragged or slid,
+        where it is going), and how far it can slide each way with all its holes on the
+        jaw: mm along the bone from the midline, the patient's left positive. None if there
+        is no such plate, or it fills the jaw's run."""
+        if not self.can_drag_plate or self.plate_placement is None:
+            return None
+        frame = self._slide_frame()
+        if frame is None or frame[3] is None:
+            return None
+        span = frame[3]
+        low, high = sorted((self._slide_mm(span[0]), self._slide_mm(span[1])))
+        if self._dragging_plate and self.plate_centre_s is not None:
+            at = self._slide_mm(self.plate_centre_s)
+        else:
+            at = self._slide_mm(placement_centre(self.plate_route, self.plate_placement))
+        return PlateSlide(float(np.clip(at, low, high)), low, high)
+
+    def slide_point(self, at_mm: float) -> np.ndarray | None:
+        """The point on the jaw where the slider at ``at_mm`` puts the plate's middle: on
+        the bone's outer face, ``at_mm`` along it from the midline."""
+        s = self._slide_s(at_mm)
+        if s is None:
+            return None
+        route = self.plate_route
+        return np.array([float(np.interp(s, route.s, route.points[:, k])) for k in range(3)])
+
+    def slide_plate_to(self, at_mm: float, settle: bool = True) -> bool:
+        """Centre the plate the plan placed ``at_mm`` along the bone from the midline, the
+        patient's left positive, as far as it goes. It is fitted to the bone as it moves,
+        and in full when the slider is let go (``end_plate_drag``) or, with ``settle``, a
+        moment after the last step. False if there is no plate to slide."""
+        slide = self.plate_slide()
+        if slide is None or not (self._dragging_plate or self.begin_plate_drag()):
+            return False
+        s = self._slide_s(float(np.clip(float(at_mm), slide.low_mm, slide.high_mm)))
+        if self.plate_centre_s is None or abs(s - self.plate_centre_s) > 1e-3:
+            self.plate_centre_s = s
+            if not self._drag_timer.isActive():
+                self._drag_timer.start(self.DRAG_REFIT_MS)
+            self.plate_sliding.emit()
+        if settle:
+            self._settle_timer.start(self.SLIDE_SETTLE_MS)
         return True
 
     @staticmethod
@@ -2265,6 +2419,7 @@ class Session(QObject):
                 plate_placement=self.plate_placement,
                 plate_route=self.plate_route,
                 plate_course_notes=tuple(self.plate_course_notes),
+                plate_method=self.plate_method,
             )
         )
         del self._undo[:-40]
@@ -2278,6 +2433,10 @@ class Session(QObject):
             self.message.emit("Nothing to undo.")
             return
         state = self._undo.pop()
+        # A slide or drag under way ends here: what it would fit is what undo takes back.
+        self._dragging_plate = False
+        self._drag_timer.stop()
+        self._settle_timer.stop()
         self.arch_seeds = state.arch_seeds
         self.arch_source = state.arch_source
         self.planes = state.planes
@@ -2293,6 +2452,7 @@ class Session(QObject):
         self.plate_placement = state.plate_placement
         self.plate_route = state.plate_route
         self.plate_course_notes = list(state.plate_course_notes)
+        self.plate_method = state.plate_method
         self._auto_course = None
         if not state.cut_applied:
             self.fragment_surface = None

@@ -337,9 +337,21 @@ The owner's case had its surgery at the front, and the automatic placement put t
 one side with nothing in the plan to say otherwise. Dragging moves the plate along the same
 route the placement uses, so it stays at the lower border and on the bone, is re-seated as it
 goes, and keeps its way round. Where it is left is kept as an arc position: it survives a cut
-moved, the jaw rebuilt or another plate chosen, until **Place this plate on the jaw again**.
+moved, the jaw rebuilt or another plate chosen, until **Where the plan puts it**.
 A path drawn by hand is the operator's own, and a drag on it still turns the view; only a
 plate the plan placed is dragged, and only after the mouse moves, so a click is still a click.
+
+The owner then asked for a slider, so that the plate is "well positioned and not messy",
+and for drawing by hand to be a plain choice rather than a closed section. Dragging had
+followed the bone under the cursor, so it jumped wherever the cursor crossed a tooth, the
+other side of the arch or empty space. Now a drag in the view and the slider in the panel do
+the same thing: the plate moves along the route by the millimetres the hand moves along it,
+measured along the bone (round the outside of the arch, not on the arch curve inside it),
+from the midline. The slider's ends are where a hole reaches the end of the route; a
+plate's holes are straight chords of a curving route, so the furthest start is found by
+walking the chain, which also keeps a plate dragged to the end of the jaw from having its
+last hole a fraction of a millimetre past it. While the plate moves, the keys wait, as for a
+drag, and the full fit comes when the slider is let go or the steps stop.
 
 ## A key's strength is solved for, against its resin as sterilised
 
@@ -426,3 +438,20 @@ is a setting, as DePuy offers, and the panel says what the other would take.
 
 The bone the guide is shaped to is the scan's own surface at the threshold, as a signed distance
 on a 0.25 mm grid; at the bone mesh's vertices it reads 0.01 mm on average.
+
+On a real leg CT the cage came out in two pieces and its blade caught a wall, though every
+synthetic leg had passed. Specks of soft tissue just over the threshold lay in the muscle round
+the fibula, and the guide wrapped each in a bubble of its own; the bone a guide is shaped to is
+now the fibula's largest connected piece. The bone surface already dropped such pieces, but only
+their triangles: their points stayed, and everything that read the mesh's points, the guide's fit
+among them, saw bone that was not drawn. The points now go with their triangles, wherever the app
+makes a surface.
+
+The blade caught where a window's two cuts both leant across the bone. The window's ends stood
+square to the bone's axis rather than to the ways the blade comes out of its cuts, so an end
+crossed a blade's path, and its walls were measured along the cuts' mean way out, which left one
+cut's tower short. The ends now stand square to both ways out and the walls rise to each cut's own
+tower. Past the bone's edge two leaning cuts close on each other, so the walls also stop where a
+blade run up one would come within 0.25 mm of the other's wall; that costs a little height where
+they lean together. Each has a test now. On that leg the cage now lifts straight off and the blade
+runs the full depth of every slot, and the harvest guide and the guide made in the leg still pass.

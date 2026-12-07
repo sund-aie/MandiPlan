@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import numpy as np
 from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtGui import QPainter, QPalette
 from PyQt6.QtWidgets import (
+    QAbstractSlider,
+    QButtonGroup,
     QCheckBox,
     QComboBox,
     QDoubleSpinBox,
@@ -13,8 +16,11 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QRadioButton,
     QSlider,
     QSpinBox,
+    QStyle,
+    QStyleOptionSlider,
     QTableWidget,
     QTableWidgetItem,
     QTabWidget,
@@ -42,6 +48,45 @@ def _hint(text: str) -> QLabel:
     label.setWordWrap(True)
     set_role(label, "hint")
     return label
+
+
+class _AlongJaw(QSlider):
+    """The plate's slider, in half millimetres along the bone from the midline. Qt counts
+    a slider's ticks from its end, which here is wherever the plate's run stops; these are
+    counted from the midline, every 10 mm, the midline's own longer."""
+
+    TICK_EVERY = 20  # half millimetres
+
+    def __init__(self) -> None:
+        super().__init__(Qt.Orientation.Horizontal)
+        self.setTickPosition(QSlider.TickPosition.NoTicks)
+        self.setMinimumHeight(self.sizeHint().height() + 12)
+
+    def tick_values(self) -> list[int]:
+        """The slider values the ticks stand at: whole multiples of 10 mm from the midline."""
+        low, high = self.minimum(), self.maximum()
+        first = -(-low // self.TICK_EVERY) * self.TICK_EVERY
+        return list(range(first, high + 1, self.TICK_EVERY)) if high > low else []
+
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+        values = self.tick_values()
+        if not values:
+            return
+        option = QStyleOptionSlider()
+        self.initStyleOption(option)
+        painter = QPainter(self)
+        painter.setPen(self.palette().color(QPalette.ColorRole.Mid))
+        bottom = self.height() - 2
+        for value in values:
+            # Where the style itself puts the handle's middle at that value.
+            option.sliderPosition = option.sliderValue = value
+            handle = self.style().subControlRect(
+                QStyle.ComplexControl.CC_Slider, option, QStyle.SubControl.SC_SliderHandle, self
+            )
+            x = handle.center().x()
+            painter.drawLine(x, bottom - (8 if value == 0 else 4), x, bottom)
+        painter.end()
 
 
 class _Section(QWidget):
@@ -827,8 +872,46 @@ class PlatePanel(QWidget):
         self.guide_text = QLabel("")
         self.guide_text.setWordWrap(True)
 
-        self.place_button = QPushButton("Place this plate on the jaw again")
-        self.place_button.setProperty("primary", True)
+        self.place_button = QPushButton("Where the plan puts it")
+        self.place_button.setToolTip(
+            "Let the plan place this plate again: centred on the resection, or from the condylar neck, "
+            "as the course says. Undo brings back where it was."
+        )
+        # How it is put on the jaw: placed by the plan and slid along it, or drawn by hand.
+        self.method_slide = QRadioButton("Along the jaw: slide it into place")
+        self.method_hand = QRadioButton("Draw its path on the bone by hand")
+        self.method_group = QButtonGroup(self)
+        self.method_group.addButton(self.method_slide)
+        self.method_group.addButton(self.method_hand)
+        self.method_slide.setChecked(True)
+        # The slider reads in half millimetres along the bone from the midline, the
+        # patient's right to the left: as the jaw is seen from the front.
+        self.slide = _AlongJaw()
+        self.slide.setSingleStep(1)
+        self.slide.setPageStep(10)
+        self.slide.setToolTip(
+            "Where the plate's middle lies along the jaw, in millimetres along the bone from the midline. "
+            "It runs as far as the plate goes with every hole on the jaw. The ticks are 10 mm apart "
+            "from the midline; the longer one is the midline."
+        )
+        self.slide_back = QToolButton()
+        self.slide_back.setArrowType(Qt.ArrowType.LeftArrow)
+        self.slide_back.setToolTip("Half a millimetre towards the patient's right")
+        self.slide_on = QToolButton()
+        self.slide_on.setArrowType(Qt.ArrowType.RightArrow)
+        self.slide_on.setToolTip("Half a millimetre towards the patient's left")
+        for button in (self.slide_back, self.slide_on):
+            button.setAutoRepeat(True)
+            button.setAutoRepeatDelay(300)
+            button.setAutoRepeatInterval(60)
+        self.slide_right_end = QLabel("Patient's right")
+        self.slide_left_end = QLabel("Patient's left")
+        for label in (self.slide_right_end, self.slide_left_end):
+            set_role(label, "hint")
+        self.slide_readout = QLabel("")
+        self.slide_readout.setWordWrap(True)
+        self.centre_button = QPushButton("Centre on the midline")
+        self._setting_slide = False
         self.sign = QLabel("")
         self.sign.setWordWrap(True)
         self.sign.setVisible(False)
@@ -892,19 +975,42 @@ class PlatePanel(QWidget):
         library.addRow("Course", self.course_box)
         library.addRow("", self.status_badge)
         layout.addLayout(library)
-        layout.addWidget(self.place_button)
 
-        # 2. Will it do? A sign anyone can read, then the reasons on demand.
-        layout.addWidget(self.sign)
-        layout.addWidget(self.use_suggested)
-        layout.addWidget(self.summary)
-        layout.addWidget(self.verdict)
-        layout.addWidget(self.use_length)
-
-        # 3. The path by hand, for when the automatic one is not the one wanted.
-        by_hand = QWidget()
-        by_hand_layout = QVBoxLayout(by_hand)
-        by_hand_layout.setContentsMargins(0, 0, 0, 0)
+        # 2. Where it lies: slid along the jaw, or a path drawn by hand.
+        heading = QLabel("Where it lies on the jaw")
+        set_role(heading, "section")
+        layout.addWidget(heading)
+        layout.addWidget(self.method_slide)
+        self.slide_block = QWidget()
+        sliding = QVBoxLayout(self.slide_block)
+        sliding.setContentsMargins(20, 0, 0, 4)
+        row = QHBoxLayout()
+        row.addWidget(self.slide_back)
+        row.addWidget(self.slide, 1)
+        row.addWidget(self.slide_on)
+        sliding.addLayout(row)
+        ends = QHBoxLayout()
+        ends.addWidget(self.slide_right_end)
+        ends.addStretch(1)
+        ends.addWidget(self.slide_left_end)
+        sliding.addLayout(ends)
+        sliding.addWidget(self.slide_readout)
+        row = QHBoxLayout()
+        row.addWidget(self.centre_button)
+        row.addWidget(self.place_button)
+        sliding.addLayout(row)
+        sliding.addWidget(
+            _hint(
+                "Drag the slider, or take hold of the plate in the view and drag it along the jaw. "
+                "The arrow keys and the arrow buttons move it half a millimetre, Page Up and Page Down 5 mm; "
+                "it is fitted to the bone when you stop."
+            )
+        )
+        layout.addWidget(self.slide_block)
+        layout.addWidget(self.method_hand)
+        self.hand_block = QWidget()
+        by_hand_layout = QVBoxLayout(self.hand_block)
+        by_hand_layout.setContentsMargins(20, 0, 0, 4)
         by_hand_layout.addWidget(self.draw_button)
         by_hand_layout.addWidget(
             _hint(
@@ -916,7 +1022,15 @@ class PlatePanel(QWidget):
         row.addWidget(self.undo_point)
         row.addWidget(self.clear_path)
         by_hand_layout.addLayout(row)
-        layout.addWidget(_Section("Draw the path by hand", by_hand))
+        layout.addWidget(self.hand_block)
+
+        # 3. Will it do? A sign anyone can read, then the reasons on demand.
+        layout.addWidget(self.sign)
+        layout.addWidget(self.use_suggested)
+        layout.addWidget(self.summary)
+        layout.addWidget(self.verdict)
+        layout.addWidget(self.use_length)
+
         self.details = _Section(
             "Why: fit, contact and screw holes",
             _boxed(self.fit_info, self.fit_status, self.hole_report),
@@ -983,7 +1097,20 @@ class PlatePanel(QWidget):
         self.undo_point.clicked.connect(session.remove_last_plate_point)
         self.clear_path.clicked.connect(session.clear_plate_path)
         self.use_length.clicked.connect(session.use_fitting_length)
-        self.place_button.clicked.connect(lambda: session.place_plate_automatically(forget_drag=True))
+        self.place_button.clicked.connect(session.place_plate_as_planned)
+        self.method_slide.toggled.connect(lambda on: on and self._choose_method("auto"))
+        self.method_hand.toggled.connect(lambda on: on and self._choose_method("hand"))
+        self.slide.sliderPressed.connect(session.begin_plate_drag)
+        self.slide.valueChanged.connect(self._on_slide)
+        self.slide.sliderReleased.connect(session.end_plate_drag)
+        self.slide_back.clicked.connect(
+            lambda: self.slide.triggerAction(QAbstractSlider.SliderAction.SliderSingleStepSub)
+        )
+        self.slide_on.clicked.connect(
+            lambda: self.slide.triggerAction(QAbstractSlider.SliderAction.SliderSingleStepAdd)
+        )
+        self.centre_button.clicked.connect(lambda: session.slide_plate_to(0.0))
+        session.plate_sliding.connect(self._refresh_slide)
         self.guide_toggle.toggled.connect(self._on_guide_toggle)
         self.guide_back.clicked.connect(lambda: session.set_guide_step(session.guide_step - 1))
         self.guide_next.clicked.connect(lambda: session.set_guide_step(session.guide_step + 1))
@@ -992,6 +1119,73 @@ class PlatePanel(QWidget):
         session.plate_changed.connect(self.refresh)
         self._on_family()
         self._refresh_guide_view()
+
+    # -- where it lies ----------------------------------------------------
+
+    def _choose_method(self, method: str) -> None:
+        """Slide the plan's plate along the jaw, or draw a path by hand: drawing starts
+        at once, and going back to sliding puts the pen down."""
+        if self._setting_slide:
+            return
+        self.session.set_plate_method(method)
+        self.draw_button.setChecked(method == "hand")
+        self._refresh_slide()
+
+    def _on_slide(self, value: int) -> None:
+        if self._setting_slide:
+            return
+        # Dragged, it is fitted as it goes and in full when let go; stepped by keys or
+        # buttons, in full a moment after the last step.
+        self.session.slide_plate_to(0.5 * value, settle=not self.slide.isSliderDown())
+
+    @staticmethod
+    def _from_midline(mm: float) -> str:
+        if abs(mm) < 0.25:
+            return "on the midline"
+        return f"{abs(mm):.1f} mm to the patient's {'left' if mm > 0 else 'right'} of the midline"
+
+    def _refresh_slide(self) -> None:
+        """The method chosen, and the slider where the plate is: while it is being slid,
+        the slider is left where the hand has it."""
+        session = self.session
+        auto = session.plate_method == "auto"
+        self._setting_slide = True
+        try:
+            self.method_slide.setChecked(auto)
+            self.method_hand.setChecked(not auto)
+        finally:
+            self._setting_slide = False
+        self.slide_block.setVisible(auto)
+        self.hand_block.setVisible(not auto)
+        slide = session.plate_slide()
+        for widget in (self.slide, self.slide_back, self.slide_on, self.centre_button):
+            widget.setEnabled(slide is not None)
+        if slide is None:
+            self.slide_readout.setText(
+                "This plate runs the whole of the jaw's length: there is no room to slide it."
+                if session.can_drag_plate else
+                "Once a plate is placed on the jaw, slide it along here."
+            )
+            set_role(self.slide_readout, "hint")
+            return
+        low, high = int(np.ceil(2.0 * slide.low_mm - 1e-9)), int(np.floor(2.0 * slide.high_mm + 1e-9))
+        self._setting_slide = True
+        try:
+            self.slide.setRange(low, max(high, low))
+            if not self.slide.isSliderDown():
+                self.slide.setValue(int(round(2.0 * slide.at_mm)))
+        finally:
+            self._setting_slide = False
+        at = 0.5 * self.slide.value() if self.slide.isSliderDown() else slide.at_mm
+
+        def short(mm: float) -> str:
+            return "the midline" if abs(mm) < 0.25 else f"{abs(mm):.1f} mm {'left' if mm > 0 else 'right'}"
+
+        self.slide_readout.setText(
+            f"Its middle is {self._from_midline(at)}.\nRoom to slide: {short(slide.low_mm)} to "
+            f"{short(slide.high_mm)} of the midline, every hole on the jaw."
+        )
+        set_role(self.slide_readout, "status")
 
     # -- plate library ---------------------------------------------------
 
@@ -1293,6 +1487,7 @@ class PlatePanel(QWidget):
 
     def refresh(self) -> None:
         self.refresh_library()
+        self._refresh_slide()
         self._refresh_sign()
         plan = self.session.plate_plan
         self.table.setSortingEnabled(False)

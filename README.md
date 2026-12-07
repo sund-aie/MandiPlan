@@ -714,15 +714,33 @@ Holes stay exactly the plate's distance apart. Each lobe around a hole stays rig
 the bending is in the bridges, as on the bench. Drawing a path by hand is still there, and
 takes over from all this; a drawn path is smoothed more, as clicks need.
 
-**Drag it where you want it.** Press on the plate the plan placed, in the 3-D view, and drag:
-it slides along the jaw with the cursor, the same way round, on the same route along the lower border, and
-is fitted to the bone again as it goes and once more where you let go. A click on the plate
-without moving does nothing, and a drag anywhere else still turns the view. Dragged, it stays
-where you left it when the cuts move, the jaw changes or another plate is chosen, and the
-panel says so; **Place this plate on the jaw again** lets the plan choose once more, and
-**Undo** puts it back. It moves along the jaw only: to put it higher, draw the path by hand.
-A path drawn by hand is not dragged: a drag on it turns the view, as before. A plate longer
-than the route cannot slide, and stays centred.
+**Slide it where you want it.** Under **Where it lies on the jaw**, choose **Along the jaw:
+slide it into place** (the default) or **Draw its path on the bone by hand**.
+
+Along the jaw, a slider moves the plate the plan placed along the same route along the lower
+border, the same way round. It reads in millimetres along the bone from the midline, the
+patient's right at its left end as the jaw is seen from the front, with a tick every 10 mm
+from the midline and a longer one at the midline itself, and runs only as far as
+the plate goes with every hole on the jaw: at either end a hole is at the end of the route,
+never past it. The arrow keys and the arrow buttons beside it step half a millimetre, Page Up
+and Page Down 5 mm, and **Centre on the midline** puts its middle there, or as near as it goes.
+The midline is the plane of symmetry when one was found, else the middle of the jaw across.
+The plate is fitted to the bone as it moves and in full, keys and all, when the slider is let
+go or a moment after the last step; a run of steps is one move to **Undo**.
+
+The plate itself can be taken hold of in the 3-D view and dragged the same way: it moves along
+the jaw by as far as the mouse moves along the jaw on the screen, like the slider's handle, so
+moving the mouse across the jaw does not move it and it never jumps to whatever bone is under
+the cursor. Near the midline it stops on it. A click on the plate without moving does nothing,
+and a drag anywhere else still turns the view. Slid or dragged, it stays where you left it
+when the cuts move, the jaw changes or another plate is chosen, and the panel says so;
+**Where the plan puts it** lets the plan choose once more, and **Undo** puts it back. It moves
+along the jaw only: to put it higher, draw the path by hand.
+
+By hand, drawing starts at once: click along the outer face of the jaw. A path drawn by hand
+is the operator's own and is not slid or dragged. Going back to **Along the jaw** lets the plan
+place the plate again, and **Undo** brings the drawn path back. A plate longer than the route
+cannot slide, and stays centred.
 
 ### Bend the plate on printed keys
 
@@ -1015,10 +1033,13 @@ plan a fibula graft from a leg CT, make and check its cutting guide, export.
 - A print kit's time is estimated from the parts' heights alone. The printer's software
   places the supports: on the main part they go under the inner face, but on the other parts
   they may land on the outer face.
-- **The fibula planning has only been run on synthetic legs.** No real leg CT has
-  been through it, and the cutting guide has not been printed or used. Its checks
-  are geometry on the bone as the scan has it: they cannot show how the guide
-  seats on bone with its soft tissue, or how a blade bends.
+- **The fibula planning has been run on synthetic legs and on one real leg CT**: the
+  one BoneReconstructionPlanner publishes as test data, read straight from its file
+  rather than through the DICOM loader, and planned against a jaw from another patient.
+  It found faults the synthetic legs had not (see DECISIONS.md), now fixed. The cutting
+  guide has not been printed or used. Its checks are geometry on the bone as the scan
+  has it: they cannot show how the guide seats on bone with its soft tissue, or how a
+  blade bends.
 - The fibula's lateral side is taken as the patient's, as BoneReconstructionPlanner
   takes it. A leg turned out in the scanner turns it; *Turn about its line* corrects it.
 - Not planned yet: a cutting guide for the mandible, the skin paddle and its perforators, a fibula shaped for the

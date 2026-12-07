@@ -22,9 +22,13 @@ from mandiplan.geometry.auto_plate import (
     jaw_route,
     judge_plate,
     place_chain,
+    placement_centre,
     plate_turns,
     recommend_length,
+    route_along,
+    route_midline,
     route_position,
+    slide_range,
 )
 from mandiplan.geometry.spline import ArchCurve
 
@@ -484,3 +488,39 @@ def test_where_the_operator_points_on_the_jaw_or_off_it():
     eye = np.array([20.0, -100.0, -4.0])
     assert route_position(route, ray=(eye, [0.0, 1.0, 0.0])) == pytest.approx(20.0)
     assert route_position(route) is None
+
+
+def test_a_plate_slides_between_the_ends_of_the_jaw_with_every_hole_on_it(jaw, route):
+    """The slider's run: from where the plate's first hole is at one end of the route to
+    where its last is at the other, read as the place of its middle."""
+    spacings, turns = _straight(6)
+    for reverse in (False, True):
+        low, high = slide_range(route, spacings, reverse)
+        assert low < high
+        for end in (low, high):
+            placed = place_chain(route, spacings, turns, None, centre_at=end, reverse=reverse)
+            assert not placed.off_route
+            assert placement_centre(route, placed) == pytest.approx(end, abs=0.5)
+            # At an end of its run, a hole is at an end of the route.
+            first, last = min(placed.positions), max(placed.positions)
+            assert first < 0.6 or last > len(route.s) - 1.6
+        # Anywhere between, the plate is centred where it is put.
+        middle = 0.5 * (low + high) + 3.3
+        placed = place_chain(route, spacings, turns, None, centre_at=middle, reverse=reverse)
+        assert placement_centre(route, placed) == pytest.approx(middle, abs=0.5)
+    # A plate as long as the jaw has nowhere to slide.
+    assert slide_range(route, np.full(80, PITCH), False) is None
+
+
+def test_the_slider_reads_along_the_bone_from_the_midline(jaw, route):
+    along = route_along(route)
+    assert along[0] == 0.0 and np.all(np.diff(along) > 0.0)
+    # Round the outside of the arch, the bone is longer than the arch curve inside it.
+    assert along[-1] > route.s[-1] - route.s[0]
+    # The midline of this U is x = 0: the route crosses it at the chin, half way.
+    middle = route_midline(route, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0])
+    chin = float(np.interp(middle, route.s, route.points[:, 0]))
+    assert abs(chin) < 0.5
+    assert middle == pytest.approx(0.5 * (route.s[0] + route.s[-1]), abs=2.0)
+    # A midline it never crosses: its middle.
+    assert route_midline(route, [500.0, 0.0, 0.0], [1.0, 0.0, 0.0]) == pytest.approx(route.s[len(route.s) // 2])

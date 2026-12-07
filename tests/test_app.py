@@ -967,6 +967,178 @@ def test_the_plate_is_dragged_along_the_jaw_and_fitted_where_it_is_left(window, 
     session.set_plate_asset(was)
 
 
+def _a_short_plate_placed(window, qt_app):
+    """The plate step, with a plate short enough to slide along the phantom's jaw."""
+    session = window.session
+    window.toolbox.setCurrentIndex(4)
+    window.set_mode(Mode.NAVIGATE)
+    session.set_plate_method("auto")
+    session.set_plate_asset("levelone-fracture-plate-2-straight-n-0-4h")
+    assert session.place_plate_automatically(forget_drag=True)
+    qt_app.processEvents()
+    return session
+
+
+def test_the_plate_slides_along_the_jaw_on_a_slider(window, qt_app):
+    """Asked for: a slider to slide the plate along the jaw, well placed and not messy. It
+    reads in millimetres along the bone from the midline, runs only as far as the plate
+    goes with every hole on the jaw, and fits the plate to the bone when it stops."""
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+
+    panel = window.plate_panel
+    was = window.session.plate_asset.id
+    session = _a_short_plate_placed(window, qt_app)
+    assert panel.method_slide.isChecked() and not panel.slide_block.isHidden() and panel.hand_block.isHidden()
+    slide = session.plate_slide()
+    assert slide is not None and slide.low_mm < slide.at_mm < slide.high_mm
+    assert panel.slide.isEnabled()
+    assert 0.5 * panel.slide.value() == pytest.approx(slide.at_mm, abs=0.25)
+    assert "of the midline" in panel.slide_readout.text()
+    # Its ticks are whole 10 mm from the midline, wherever the run happens to stop.
+    ticks = panel.slide.tick_values()
+    assert ticks and all(value % 20 == 0 for value in ticks)
+    assert (0 in ticks) == (panel.slide.minimum() <= 0 <= panel.slide.maximum())
+    assert ticks[0] - panel.slide.minimum() < 20 and panel.slide.maximum() - ticks[-1] < 20
+
+    # Dragged on the slider: fitted as it goes, and in full when let go.
+    way = 1.0 if slide.high_mm - slide.at_mm > slide.at_mm - slide.low_mm else -1.0
+    target = int(round(2.0 * (slide.at_mm + 6.0 * way)))
+    panel.slide.setSliderDown(True)
+    assert session.dragging_plate
+    panel.slide.setValue(target)
+    panel.slide.setSliderDown(False)
+    qt_app.processEvents()
+    assert not session.dragging_plate
+    assert session.plate_slide().at_mm == pytest.approx(0.5 * target, abs=0.5)
+    assert session.plate_course_notes == [session.DRAGGED_NOTE]
+    assert not session.plate_placement.off_route
+
+    # The arrow keys step it half a millimetre. A run of steps is one move, fitted in
+    # full a moment after the last, and taken back by one undo.
+    start = panel.slide.value()
+    for _ in range(4):
+        QTest.keyClick(panel.slide, Qt.Key.Key_Right if way < 0 else Qt.Key.Key_Left)
+    assert panel.slide.value() == start - 4 * int(way)
+    assert session.dragging_plate
+    QTest.qWait(session.SLIDE_SETTLE_MS + 300)
+    assert not session.dragging_plate
+    assert session.plate_slide().at_mm == pytest.approx(0.5 * (start - 4 * way), abs=0.5)
+    session.undo()
+    qt_app.processEvents()
+    assert session.plate_slide().at_mm == pytest.approx(0.5 * start, abs=0.5)
+    assert panel.slide.value() == start
+
+    # To either end, and every hole stays on the jaw.
+    for end in (panel.slide.minimum(), panel.slide.maximum()):
+        panel.slide.setSliderDown(True)
+        panel.slide.setValue(end)
+        panel.slide.setSliderDown(False)
+        qt_app.processEvents()
+        assert not session.plate_placement.off_route
+        assert session.plate_slide().at_mm == pytest.approx(0.5 * end, abs=0.5)
+
+    # Centred on the midline, as near as it goes.
+    panel.centre_button.click()
+    QTest.qWait(session.SLIDE_SETTLE_MS + 300)
+    slide = session.plate_slide()
+    assert slide.at_mm == pytest.approx(float(np.clip(0.0, slide.low_mm, slide.high_mm)), abs=0.5)
+    session.set_plate_asset(was)
+
+
+def test_dragging_the_plate_in_the_view_moves_it_along_the_jaw_only(window, qt_app):
+    """Dragged in the view, the plate moves along the jaw by as far as the mouse moves
+    along it, as a slider's handle does: across the jaw it stays put, and it never jumps
+    to whatever bone is under the cursor."""
+    from PyQt6.QtCore import QPoint, Qt
+    from PyQt6.QtTest import QTest
+
+    view = window.view3d
+    iren, renderer = view.interactor, view.renderer
+    was = window.session.plate_asset.id
+    session = _a_short_plate_placed(window, qt_app)
+    placed = session.plate_placement
+    mid = len(placed.points) // 2
+    at = 0.5 * (placed.points[mid - 1] + placed.points[mid])
+    camera = renderer.GetActiveCamera()
+    camera.SetFocalPoint(*at)
+    camera.SetPosition(*(at + 260.0 * placed.outward[mid]))
+    camera.SetViewUp(0.0, 0.0, 1.0)
+    renderer.ResetCameraClippingRange()
+    view.render()
+    qt_app.processEvents()
+    ratio = iren.devicePixelRatioF()
+
+    def screen(point):
+        x, y = view._display_of(point)
+        return QPoint(int(round(x / ratio)), int(round(iren.height() - 1 - y / ratio)))
+
+    start = session.plate_slide()
+    way = 1.0 if start.high_mm - start.at_mm > start.at_mm - start.low_mm else -1.0
+    along = view._display_of(session.slide_point(start.at_mm + way)) - view._display_of(session.slide_point(start.at_mm))
+    # Qt's y runs down the screen, the view's up it.
+    along_qt = np.array([along[0], -along[1]]) / ratio
+    across_qt = np.array([-along_qt[1], along_qt[0]]) / np.linalg.norm(along_qt)
+    grab = screen(at + 1.0 * placed.outward[mid])
+    left, none = Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
+
+    def offset(v):
+        return grab + QPoint(int(round(v[0])), int(round(v[1])))
+
+    QTest.mousePress(iren, left, none, grab)
+    for k in range(1, 7):
+        QTest.mouseMove(iren, offset(across_qt * 8.0 * k))
+        qt_app.processEvents()
+    assert view._slide_anchor is not None, "slid, not pointed"
+    across = session.plate_slide().at_mm
+    assert across == pytest.approx(start.at_mm, abs=1.0)
+    # Then 7 mm along the jaw, wherever across it the mouse is.
+    for k in range(1, 8):
+        QTest.mouseMove(iren, offset(across_qt * 48.0 + along_qt * k))
+        qt_app.processEvents()
+    QTest.mouseRelease(iren, left, none, offset(across_qt * 48.0 + along_qt * 7.0))
+    qt_app.processEvents()
+    assert view._slide_anchor is None
+    assert session.plate_slide().at_mm == pytest.approx(across + 7.0 * way, abs=1.0)
+    assert not session.dragging_plate and session.plate_course_notes == [session.DRAGGED_NOTE]
+    session.set_plate_asset(was)
+
+
+def test_the_path_can_be_drawn_by_hand_and_the_plan_takes_it_back(window, qt_app):
+    """Asked for: an option to draw the plate's path by hand. Choosing it starts drawing at
+    once; going back to sliding lets the plan place the plate again, and undo brings the
+    drawn path back."""
+    panel = window.plate_panel
+    was = window.session.plate_asset.id
+    session = _a_short_plate_placed(window, qt_app)
+    route = session.plate_route
+    panel.method_hand.setChecked(True)
+    qt_app.processEvents()
+    assert session.plate_method == "hand" and window.mode == Mode.PLATE and panel.draw_button.isChecked()
+    assert panel.slide_block.isHidden() and not panel.hand_block.isHidden()
+    assert not session.can_drag_plate and session.plate_slide() is None
+    # Two clicks along the jaw: a path of the operator's own.
+    for k in (len(route.s) // 3, len(route.s) // 2):
+        session.add_plate_point(route.points[k])
+    assert not session.plate_auto and len(session.plate_points) == 2
+    drawn = [np.array(p, dtype=float) for p in session.plate_points]
+    # Back to sliding: the plan places it, and the pen is put down.
+    panel.method_slide.setChecked(True)
+    qt_app.processEvents()
+    assert session.plate_method == "auto" and session.plate_auto and session.can_drag_plate
+    assert window.mode == Mode.NAVIGATE and not panel.draw_button.isChecked()
+    # Undo brings back the path drawn, and the panel shows it was drawn by hand.
+    session.undo()
+    qt_app.processEvents()
+    assert session.plate_method == "hand" and not session.plate_auto
+    assert np.allclose(np.array(session.plate_points, dtype=float), np.array(drawn))
+    assert panel.method_hand.isChecked() and not panel.hand_block.isHidden()
+    panel.method_slide.setChecked(True)
+    qt_app.processEvents()
+    assert session.plate_method == "auto"
+    session.set_plate_asset(was)
+
+
 def test_plates_are_chosen_by_brand_then_shape_then_length(window):
     """Brand, Plate (shape) and Length (holes) are three choices in that order."""
     panel = window.plate_panel

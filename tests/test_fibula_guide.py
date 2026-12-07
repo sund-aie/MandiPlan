@@ -17,6 +17,9 @@ from mandiplan.geometry.fibula_guide import (
     SLOT_MM,
     SLOT_PLAY_MM,
     SLOT_REACH_MM,
+    WINDOW_CLEAR_MM,
+    Cut,
+    Opening,
     check_guide,
     guide_field_on,
     plan_guide,
@@ -24,6 +27,7 @@ from mandiplan.geometry.fibula_guide import (
     slot_width,
 )
 from mandiplan.geometry.fibula_plan import choose_joints, defect_course, plan_fibula, section_rim, with_guide
+from mandiplan.geometry.volume import Volume
 from mandiplan.render.bending_guide_mesh import _is_closed
 from mandiplan.render.fibula_guide_mesh import clearance_to_bone, guide_grid, guide_polydata
 from mandiplan.render.fibula_mesh import fibula_surface
@@ -333,3 +337,77 @@ def test_a_cage_needs_the_plates_holes_drilled_at_harvest(leg, lateral):
     _, fibula, _, points = leg
     with pytest.raises(ValueError, match="drilled"):
         plan_guide(plan, fibula, points, "lateral", kind="cage")
+
+
+def _specked(leg, guide, out_mm: float = 9.0):
+    """The leg with specks just over the bone threshold beside the fibula, out
+    from the guide's face midway along each piece, where only its shell is: a
+    vessel's contrast or noise, as a real leg CT has."""
+    volume, _, _, points = leg
+    outer = float(((points - guide.origin) @ guide.side).max())
+    cuts = sorted(float((c.point - guide.origin) @ guide.axis) for c in guide.cuts)
+    centres = np.array([
+        guide.origin + 0.5 * (lo + hi) * guide.axis + (outer + out_mm) * guide.side
+        for lo, hi in zip(cuts[:-1], cuts[1:])
+        if hi - lo > 15.0
+    ])
+    array = volume.array.copy()
+    for centre in centres:
+        i, j, k = np.rint((centre - volume.origin) / volume.spacing).astype(int)
+        array[k - 1 : k + 2, j - 1 : j + 2, i - 1 : i + 2] = 300.0
+    return Volume(array=array, spacing=volume.spacing.copy(), origin=volume.origin.copy()), centres
+
+
+def test_specks_beside_the_fibula_are_not_bone_to_its_surface_or_its_guide(leg, lateral):
+    """The fibula's surface and its guide take the fibula alone. A guide that
+    wrapped each speck would come apart; one shaped to their points would not
+    seat."""
+    plan, clean = lateral[0], lateral[1]
+    _, fibula, _, _ = leg
+    specked, specks = _specked(leg, clean)
+    assert len(specks) == len(plan.pieces)
+    surface = fibula_surface(specked, fibula, 200.0)
+    points = vtk_to_numpy(surface.GetPoints().GetData()).astype(float)
+    assert np.linalg.norm(points[:, None, :] - specks[None, :, :], axis=2).min() > 5.0
+    guide, grid, mesh, check = _made((specked, fibula, surface, points), plan, "lateral")
+    assert np.all(grid.sample(specks) > 0.0)
+    assert check.ok, check.lines()
+    assert _is_closed(mesh)
+
+
+def _leaning_cut(u: float, normal, piece: int, top: float) -> Cut:
+    """A cut on a guide whose axis is z, face x and across y."""
+    side = np.array([1.0, 0.0, 0.0])
+    normal = np.asarray(normal, dtype=float) / np.linalg.norm(normal)
+    across = np.cross(normal, side)
+    travel = side - float(side @ normal) * normal
+    return Cut(np.array([0.0, 0.0, u]), normal, piece, across / np.linalg.norm(across),
+               travel / np.linalg.norm(travel), 0.0, 8.0, top, SLOT_MM)
+
+
+def test_a_window_whose_cuts_lean_across_the_bone_takes_the_blade_all_the_way_up():
+    """A big closing wedge, its two cuts leaning across the bone as well as
+    along it: each cut's way out drifts across as it rises, and the two cross
+    lower at one end of the window than in its middle. The window's ends stand
+    square to both ways out and its walls stop below the crossing, so a blade
+    pressed to either cut's wall runs free from the bone to above the walls."""
+    a = _leaning_cut(40.0, [-0.613, -0.226, 0.758], 1, 25.0)
+    b = _leaning_cut(75.0, [-0.609, -0.227, -0.760], 2, 25.0)
+    window = Opening((a, b))
+    across, _, _ = window._frame()
+    assert abs(float(across @ a.travel)) < 1e-9 and abs(float(across @ b.travel)) < 1e-9
+    window.stop_below_crossing(WINDOW_CLEAR_MM)
+    assert min(a.top, b.top) > 18.0  # still walls to guide the blade
+    for cut in (a, b):
+        n = np.array([0.05, 0.3, 0.55])
+        y = np.linspace(-cut.half_span + 0.1, cut.half_span - 0.1, 61)
+        t = np.arange(0.0, cut.top + 2.0, 0.25)
+        nn, yy, tt = np.meshgrid(n, y, t, indexing="ij")
+        blade = (
+            cut.point
+            + nn.reshape(-1, 1) * cut.normal
+            + yy.reshape(-1, 1) * cut.across
+            + tt.reshape(-1, 1) * cut.travel
+        )
+        in_a_wall = (window.tower(blade) < 0.0) & (window.field(blade) > 0.0)
+        assert not in_a_wall.any(), cut.piece

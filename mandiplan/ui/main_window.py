@@ -477,8 +477,9 @@ class MainWindow(QMainWindow):
 
     def _open_plate_step(self, index: int) -> None:
         """Arriving at the plate step with nothing placed, place the chosen plate."""
-        if index == self.STEP_OF_MODE[Mode.PLATE] and not self.session.plate_points:
-            self.session.place_plate_automatically(quiet=True)
+        session = self.session
+        if index == self.STEP_OF_MODE[Mode.PLATE] and not session.plate_points and session.plate_method == "auto":
+            session.place_plate_automatically(quiet=True)
 
     def _leave_step_tool(self, page: int) -> None:
         """Moving to another step puts its predecessor's tool down, so a
