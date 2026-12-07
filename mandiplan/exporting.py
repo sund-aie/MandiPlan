@@ -14,7 +14,7 @@ import numpy as np
 import vtk
 
 from .constants import ATTRIBUTION, DISCLAIMER
-from .geometry.bending_guide import DESIGN_FORCE_N, PIN_TEST_PLAYS_MM, PRESS_STEPS
+from .geometry.bending_guide import DESIGN_FORCE_N, KEY_SAFETY_FACTOR, MISUSE_FORCE_N, PIN_TEST_PLAYS_MM, PRESS_STEPS
 from .geometry.plate import PlatePlan, ribbon_mesh
 from .render.convert import triangles_to_polydata
 
@@ -91,8 +91,8 @@ def asset_provenance_lines(asset=None, fitted=None, bent=None, contact=None) -> 
     """Which plate this plan was made with, and what that plate actually is.
 
     A plan that names a plate has to say whether that plate is a licensed
-    exact asset or a generic approximation, and how it was placed. Anything
-    less invites the file being read as a device selection.
+    exact asset, or modelled on the maker's drawings or measured by hand, and
+    how it was placed. Anything less invites the file being read as more.
     """
     if asset is None:
         return ["plate asset: none selected"]
@@ -140,11 +140,8 @@ def asset_provenance_lines(asset=None, fitted=None, bent=None, contact=None) -> 
         )
         for problem in contact.problems:
             lines.append(f"plate contact problem: {problem}")
-    if not asset.exact:
-        lines.append(
-            "NOTE: this plate is a generic parametric approximation. It is not "
-            "manufacturer-specific and must not be read as a device selection."
-        )
+    if asset.notice:
+        lines.append(f"NOTE: {asset.notice}")
     return lines
 
 
@@ -293,13 +290,15 @@ def _num(value: float) -> str:
 
 
 def write_bending_guide(path: str | Path, guide, asset=None, bed=None, printer_name: str = "") -> tuple[Path, Path]:
-    """Write the bend keys, ready to print, and their table as CSV.
+    """Write the bend keys, laid out to print, and their table as CSV.
 
-    ``path`` is the first bed, every key lying on its side on rods and a raft, as the
-    printer needs it; further beds are ``-bed-2`` and so on. Beside it: ``-fit-test``,
-    to print first, a folder ``-keys`` of each key's solid alone, for a slicer's own
-    supports, and the table with the same name as ``path``.
+    ``path`` is the first bed, every key lying on its flat side on the build plate,
+    which is also its lowest and so its quickest way up; further beds are ``-bed-2``
+    and so on. No supports are added: the printer's own software adds them if they
+    are wanted. Beside it: ``-fit-test``, to print first, a folder ``-keys`` of each
+    key's solid alone, and the table with the same name as ``path``.
     """
+    from .resins import cycle_words
     from .render.bending_guide_mesh import fit_test_ready_to_print, key_solids, keys_on_beds
 
     path = Path(path)
@@ -336,7 +335,11 @@ def write_bending_guide(path: str | Path, guide, asset=None, bed=None, printer_n
     if guide.hole_stretch_mm:
         pin += f" x {guide.pin_diameter_mm + guide.hole_stretch_mm:.2f}"
     checks = guide.checks()
+    strengths = guide.strengths()
     press = [(key, result) for key, result in zip(guide.keys, checks) if not key.check]
+    solved = [(key, result) for key, result in zip(guide.keys, strengths) if result is not None]
+    resin = guide.resin
+    cycle = cycle_words(guide.sterilisation)
     lines = [
         "MandiPlan bend keys",
         f"plate: {asset.name} ({asset.status_label}); {len(guide.centres)} holes"
@@ -346,28 +349,42 @@ def write_bending_guide(path: str | Path, guide, asset=None, bed=None, printer_n
         f"bender: {guide.kit.name}" + (f"; head {head.source}" if head.source else ""),
         f"print: {path.name}" + (f" and {beds - 1} more bed(s)" if beds > 1 else "")
         + (f" for {printer_name}" if printer_name else "")
-        + " has every key on rods and a raft: do not re-orient or add supports. 100% scale, a rigid resin. "
-        f"The folder {path.stem}-keys has each key alone, for your slicer's own supports",
+        + " has every key lying on its flat side on the build plate, its lowest and so quickest way up, with no "
+        "supports: print it as it is, or let your printer's software lift the keys and add its own. Keep each key "
+        "on its side. 100% scale, a rigid resin. "
+        f"The folder {path.stem}-keys has each key alone, in the same pose",
         f"print {test_print.name} first. Bend a spare plate on its key, and lay the gauge on it: flush means the "
         "springback allowance is right. If it stays short of the gauge, raise Extra overbend by the angle missing "
-        "and export again. Its tab has pins of "
+        "and export again. Before that, colour the underside of the bender's head with a felt-tip and squeeze the "
+        "key gently in it, with no plate: the colour should come off on the key's two raised seats, one either side "
+        "of the middle, and not on the middle or the ends. If it does not, measure the head again. Its tab has pins of "
         + ", ".join(f"{p:.2f}" for p in PIN_TEST_PLAYS_MM)
         + " mm play per side, marked 1, 2 and 3: set Pin play to the tightest that goes into a hole of the plate by hand",
         "use: one key per bend, in the order below, each with its name raised on it. A keys are for bends in the "
         "plate's own plane: make those with your in-plane bender, checking on the key until the plate lies flat on it "
         "with every pin in its hole. B keys are pressed: seat the pins in the two holes the key names, put it up into "
         "the bender's arch with the post under the bridge, and squeeze until the plate lies flat on the key. There it "
-        "stops, however hard you squeeze. Let go, and go on to the next key",
+        "stops: squeeze no harder than it takes to get there. Let go, and go on to the next key",
         "the faces of a key are the plate's finished shape plus an allowance for springback. Springback figures are "
         "model estimates; the plate on the printed jaw decides",
         f"checked: each B key's press was followed in {PRESS_STEPS} steps from the plate reaching it to the stop. "
         + (
             f"At the closest, the rest of the plate stays {min(r.plate_clear_of_key_mm for _, r in press):.2f} mm off "
             f"the keys and {min(r.plate_clear_of_head_mm for _, r in press):.2f} mm off the bender's head, and the "
-            f"pins {min(r.pin_clear_mm for _, r in press):.2f} mm off their holes' walls. With {DESIGN_FORCE_N:.0f} N on "
-            f"the post the most stressed key sees about {max(r.stress_mpa for _, r in press):.0f} MPa. The head opens "
+            f"pins {min(r.pin_clear_mm for _, r in press):.2f} mm off their holes' walls. The head opens "
             f"up to {max(r.opening_mm for _, r in press):.1f} mm to take the plate and key"
             if press else "there are no B keys"
+        ),
+        (
+            f"strength: each B key solved by finite elements as printed, {DESIGN_FORCE_N:.0f} N on the post (a very "
+            "hard one-handed squeeze), the head bearing on its two seats, then on one edge of them only. "
+            f"Resin: {getattr(resin, 'name', 'none')}, {cycle}: trusted with {guide.strength_mpa():.0f} MPa. "
+            f"Keys take {min(r.margin for _, r in solved):.1f} to {max(r.margin for _, r in solved):.1f} times their "
+            f"tension (wanted: {KEY_SAFETY_FACTOR:.0f}); the first would crack at about "
+            f"{min(r.breaks_at_n for _, r in solved) / 1000:.1f} kN (wanted: at least {MISUSE_FORCE_N / 1000:.0f} kN). "
+            "The model is linear and a voxel mesh: the figures carry an allowance for it, and a key printed and "
+            "squeezed to breaking on the bench is the real test"
+            if solved else "strength: no key is pressed"
         ),
         f"alloy for the springback estimate: {guide.alloy_name or 'none'}",
         f"shape: the plan's small turns are gathered into {len(guide.keys)} bends; every hole of the plate these "
@@ -375,15 +392,18 @@ def write_bending_guide(path: str | Path, guide, asset=None, bed=None, printer_n
         "angles follow the bend table: in-plane positive counter-clockwise seen from the outer "
         "face, out-of-plane positive away from the bone, twist right-handed along the plate",
     ]
-    lines.extend(f"warning: {warning}" for warning in [*guide.warnings, *guide.check_warnings()])
+    lines.extend(
+        f"warning: {warning}" for warning in [*guide.warnings, *guide.check_warnings(), *guide.strength_warnings()]
+    )
     with table.open("w", newline="", encoding="utf-8") as handle:
         _write_header(handle, lines)
         out = csv.writer(handle)
         out.writerow(["order", "key", "type", "holes", "pins in holes", "from hole 1 (mm)", "bend (deg)",
                       "stop angle (deg)", "in-plane (deg)", "out-of-plane (deg)", "twist (deg)",
                       "plate clear of key (mm)", "plate clear of head (mm)", "pins clear (mm)",
-                      f"key stress at {DESIGN_FORCE_N:.0f} N (MPa)", "checked", "instruction"])
-        for key, result in zip(guide.keys, checks):
+                      f"tension at {DESIGN_FORCE_N:.0f} N, seated (MPa)", "strength margin (times)",
+                      "cracks at (kN)", "checked", "instruction"])
+        for key, result, strength in zip(guide.keys, checks, strengths):
             joint = guide.joints[key.bridge]
             position = 0.5 * (guide.stock_distances[key.bridge] + guide.stock_distances[key.bridge + 1])
             out.writerow(
@@ -402,8 +422,10 @@ def write_bending_guide(path: str | Path, guide, asset=None, bed=None, printer_n
                     f"{result.plate_clear_of_key_mm:.2f}",
                     "" if key.check else f"{result.plate_clear_of_head_mm:.2f}",
                     f"{result.pin_clear_mm:.2f}",
-                    "" if key.check else f"{result.stress_mpa:.0f}",
-                    "yes" if result.ok else "see warning",
+                    "" if strength is None else f"{strength.seated_mpa:.1f}",
+                    "" if strength is None else f"{strength.margin:.1f}",
+                    "" if strength is None else f"{strength.breaks_at_n / 1000:.1f}",
+                    "yes" if result.ok and (strength is None or strength.ok) else "see warning",
                     guide.instruction(key),
                 ]
             )
@@ -425,11 +447,15 @@ def fibula_plan_lines(graft) -> list[str]:
         f"({plan.harvest_length_mm:.1f} mm); {plan.above_graft_mm:.0f} mm more is free above it for the vessels.",
         f"The pieces keep within {plan.deviation_mm:.1f} mm of the rebuilt jaw; the vessels leave from the {end}.",
         f"Each joint is a closing wedge; no piece is twisted on the next. The cutting guide sits on "
-        f"the {graft.guide_face} face.",
+        f"the {graft.guide_face} face"
+        + (", made as a harvest guide and a cage." if graft.guide_kind == "harvest" else ", every cut made in the leg."),
+        f"Saw blade: {graft.blade().label}.",
+        *graft.blade_lean_lines(),
     ]
-    check = graft.guide_check
-    if check is not None:
-        lines.append("Following the guide's use: " + " ".join(check.lines()))
+    for part in graft.guide_parts:
+        lines.append(f"Following the {part.name}'s use: " + " ".join(part.check.lines()))
+    for hole, reason in graft.refused_drills:
+        lines.append(f"Plate hole {hole} is on the graft but not drilled: it {reason}.")
     lines.extend(f"Warning: {w}" for w in plan.warnings)
     return lines
 
@@ -474,14 +500,54 @@ def write_fibula_table(path: str | Path, graft) -> Path:
     return path
 
 
-def write_fibula_guide(path: str | Path, graft) -> tuple[Path, Path]:
-    """The fibula cutting guide, as checked, and its cut list beside it."""
+def write_fibula_drills(path: str | Path, graft) -> Path:
+    """The plate's holes drilled through the guide: which piece each is in, the
+    drill, how deep it goes, and whether the cage is pinned through it."""
     path = Path(path)
-    if graft.guide_mesh() is None and not graft.make_guide():
+    parts = {part.kind: part for part in graft.guide_parts}
+    drilling = parts.get("harvest") or parts.get("in_situ")
+    cage = parts.get("cage")
+    pinned = {d.hole for d in cage.guide.drills} if cage is not None else set()
+    with path.open("w", newline="") as handle:
+        _write_header(handle, fibula_plan_lines(graft))
+        writer = csv.writer(handle)
+        writer.writerow(
+            [
+                "plate hole",
+                "piece (along the jaw)",
+                "drill (mm)",
+                "depth from the sleeve's top to 1 mm past the far cortex (mm)",
+                "pinned in the cage",
+            ]
+        )
+        for drill in drilling.guide.drills if drilling is not None else []:
+            writer.writerow(
+                [
+                    drill.hole,
+                    drill.piece,
+                    _num(drill.diameter),
+                    _num(drill.top - drill.exit + 1.0),
+                    ("yes" if drill.hole in pinned else "no") if cage is not None else "",
+                ]
+            )
+    return path
+
+
+def write_fibula_guide(path: str | Path, graft) -> tuple[list[Path], Path]:
+    """The fibula cutting guide, as checked, in its parts (one guide; or a
+    harvest guide and its cage), its cut list, and the plate's holes it drills."""
+    path = Path(path)
+    if not graft.guide_parts and not graft.make_guide():
         raise ValueError("there is no fibula plan to make a guide for")
-    stl = write_surface_stl(path, graft.guide_mesh())
+    parts = graft.guide_parts
+    stls = []
+    for part in parts:
+        name = path if len(parts) == 1 else path.with_name(f"{path.stem}-{part.kind.replace('_', '-')}.stl")
+        stls.append(write_surface_stl(name, part.mesh))
     table = write_fibula_table(path.with_name(path.stem + "-cuts.csv"), graft)
-    return stl, table
+    if any(part.guide.drills for part in parts):
+        write_fibula_drills(path.with_name(path.stem + "-drills.csv"), graft)
+    return stls, table
 
 
 def write_fibula_pieces(path: str | Path, graft) -> Path:

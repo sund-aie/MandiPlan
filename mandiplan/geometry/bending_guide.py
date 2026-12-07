@@ -22,6 +22,22 @@ thin key, which a hard squeeze would crack. The lobes stand clear of the plate t
 way. Past its two faces the key's underside rises steeply, so whatever the plate does
 beyond them, bent already or not yet, never touches it.
 
+Once the plate lies on the faces, every newton more on the handles goes through the
+key, from the plate's two lobes up into the head. Where the head bears on the key's top
+decides whether that load goes straight through it, which a resin takes, or bends it
+across its fold, where it is thinnest, which cracks it: pressed at its middle, a key
+sees up to six times the tension it sees pressed above the lobes. So the top touches the head
+only on two **seats**, one either side, a little outboard of each hole, where the
+plate's push and the head's come in line; over the fold it is let down, and past the
+seats it falls away, so that a head shaped a little otherwise than measured still
+bears on the seats and nowhere else.
+
+**Twist gauges, for twists a press cannot give.** The 329.142 has no twisting station.
+A twist of more than ``MAX_PRESSED_TWIST_DEG`` is made last, with twisting irons or
+wands in the two holes, and checked on a gauge: a block whose two faces are the plate's
+two lobes as the finished bridge holds them, pins in both holes. It is right when the
+plate lies flat on both faces.
+
 **Check keys, for bends in the plate's own plane.** A lobe of a plate is round about its
 hole: pressed against a flat face it can turn about the hole and still touch it, so no
 face can stop an in-plane bend. These keys are flat trays with pins for up to four
@@ -34,8 +50,12 @@ it. A twist goes in the same key as that bridge's out-of-plane bend.
 
 **What is checked.** For every press key the press is followed step by step, from the
 plate as it reaches that key to the stop: the rest of the plate has to stay clear of
-the key and of the bender's head, and each pin clear of its hole's wall. The key's
-bending stress is worked out for a hard squeeze. ``BendingGuide.check`` gives it all.
+the key and of the bender's head, and each pin clear of its hole's wall
+(``BendingGuide.check``). Its strength is solved for by finite elements on the key as
+printed (``voxel_fea``): ``DESIGN_FORCE_N`` on the post, the head bearing on both seats
+as measured, or on one edge of them if it is shaped otherwise, against the resin's
+strength after sterilisation (``BendingGuide.strength``). Bends past the plate maker's
+limits are said.
 
 Numpy only. The solids are given as distance-like fields, and
 ``render/bending_guide_mesh.py`` contours their union.
@@ -65,6 +85,9 @@ MIN_KEY_END_MM = 3.0
 #: A round channel along the fold of the key, mm: the plate's bridge curves there
 #: instead of folding, and the key has no sharp notch to crack from.
 RIDGE_RELIEF_MM = 0.8
+#: The channel's lips are rounded this much, mm: left sharp, each is a thin wedge of
+#: resin that the plate's lobe presses on right up to its edge.
+CHANNEL_FILLET_MM = 0.5
 #: How much wider than the plate a key is, as the head allows, mm.
 KEY_EXTRA_WIDTH_MM = 3.0
 #: Pins taper to this share of their base, so that they find a hole that is still
@@ -105,11 +128,41 @@ SHAPE_CAUTION_MM = 1.5
 PIN_TEST_PLAYS_MM = (0.05, 0.1, 0.15)
 #: The bend the fit test's key and gauge are made for, degrees.
 FIT_TEST_ANGLE_DEG = 15.0
-#: The squeeze a key is checked against, as force on the post, N: a hard one.
-DESIGN_FORCE_N = 2000.0
-#: The bending stress a key may see then, MPa: about half what a rigid printing resin
-#: takes in bending.
-KEY_STRESS_LIMIT_MPA = 50.0
+#: The squeeze a key is designed for, as force on the post, N: a strong one-handed grip
+#: (about 735 N, the 99th percentile of men's) on a bender of about 4 to 1, the
+#: 329.142's own ratio not being published.
+DESIGN_FORCE_N = 3000.0
+#: Both hands on the handles, N: a key may dent at this, but must not break.
+MISUSE_FORCE_N = 5000.0
+#: How many times its tension at ``DESIGN_FORCE_N`` a key's resin must take: a material
+#: factor for a brittle printed plastic, the notches being in the stress solved for.
+KEY_SAFETY_FACTOR = 3.0
+#: The seats a press key bears on the head by (see the module's notes), mm: each runs
+#: from this far outboard of its hole's centre to this far short of the key's end, and
+#: at least this long. Over the fold the top is let down by ``SEAT_RELIEF_MM``, eased in
+#: over ``SEAT_RAMP_MM``; past the seats it falls away as ``END_FALL_PER_MM2`` times the
+#: square of the distance, which stays under a head rounder than measured.
+SEAT_FROM_HOLE_MM = 1.2
+SEAT_SHORT_OF_END_MM = 1.2
+SEAT_MIN_MM = 2.0
+SEAT_RELIEF_MM = 0.6
+SEAT_RAMP_MM = 1.2
+END_FALL_PER_MM2 = 0.6
+#: The cubes a key is cut into to solve for its stress, mm. At this size the fold's peak
+#: reads about a fifth below what 0.2 mm cubes give, which are themselves still short of
+#: a converged figure (the channel's radius is 2 to 4 cubes): the peak is raised by
+#: ``MESH_ALLOWANCE`` for it.
+FEA_STEP_MM = 0.35
+MESH_ALLOWANCE = 1.35
+#: A plate's hole has its edge broken: its lobe bears on a key's face from this far out
+#: of the bore, mm.
+HOLE_EDGE_MM = 0.2
+#: Limits the plate maker sets on one bridge, degrees: DePuy Synthes calls more than
+#: 20 degrees of in-plane bend or of twist excessive, and an out-of-plane bend of more
+#: than 30 degrees between neighbouring holes sharp (MatrixMANDIBLE technique guide).
+MAKER_IN_PLANE_LIMIT_DEG = 20.0
+MAKER_TWIST_LIMIT_DEG = 20.0
+MAKER_OUT_OF_PLANE_LIMIT_DEG = 30.0
 #: How many steps the press is followed in, from the plate reaching the key to the stop.
 PRESS_STEPS = 12
 #: Contact this close counts as touching, mm.
@@ -262,6 +315,14 @@ class GuidePart:
         )
 
 
+def _rounded_max(a, b, radius: float):
+    """The solid inside both ``a`` and ``b`` (each negative inside, about the distance
+    to its surface), the edges where their surfaces meet rounded to ``radius``."""
+    u = np.maximum(radius + a, 0.0)
+    v = np.maximum(radius + b, 0.0)
+    return np.minimum(-radius, np.maximum(a, b)) + np.sqrt(u * u + v * v)
+
+
 @dataclass
 class KeyBody(GuidePart):
     """The block of a key, in the key's own frame: x along the plate, y along the
@@ -277,6 +338,10 @@ class KeyBody(GuidePart):
     channel_radius: float = RIDGE_RELIEF_MM
     lever_floor: float | None = None
     lever_top: float = 0.0
+    #: Where along x (either side, as |x|) the top bears on the head: start, end.
+    seat: tuple[float, float] = (0.0, 0.0)
+    #: A twist gauge: a block like a lever kit's, with a channel across its fold.
+    gauge: bool = False
 
     def face_field(self, local):
         """The faces alone: negative on the key's side of them, the bevels included.
@@ -300,8 +365,11 @@ class KeyBody(GuidePart):
         )
         faces = self.face_field(local)
         if self.lever_floor is not None:
-            return np.maximum.reduce((faces, self.lever_floor - z, z - self.lever_top, walls))
-        solid = np.maximum.reduce((faces, z - self.top(x), walls))
+            solid = np.maximum.reduce((faces, self.lever_floor - z, z - self.lever_top, walls))
+            if not self.gauge:
+                return solid
+        else:
+            solid = np.maximum.reduce((faces, z - self.top(x), walls))
         # The round channel along the fold.
         point, direction = self.ridge
         px, py, pz = x - point[0], y - point[1], z - point[2]
@@ -311,7 +379,7 @@ class KeyBody(GuidePart):
             + (py - along * direction[1]) ** 2
             + (pz - along * direction[2]) ** 2
         )
-        return np.maximum(solid, self.channel_radius - off)
+        return _rounded_max(solid, self.channel_radius - off, CHANNEL_FILLET_MM)
 
     def face_height(self, x, y=0.0):
         """The height of a face over ``(x, y)``, the bevels included: its own lobe's."""
@@ -324,9 +392,20 @@ class KeyBody(GuidePart):
         """The height of a press key's underside over ``(x, y)``, the fold's channel aside."""
         return self.face_height(x, y)
 
+    def top_relief(self, x):
+        """How far a press key's top is let down below the head's underside, past the
+        clearance: none on its seats, ``SEAT_RELIEF_MM`` over the fold, more and more
+        past the seats."""
+        x = np.abs(np.asarray(x, dtype=float))
+        start, end = self.seat
+        if end <= start:
+            return np.zeros_like(x)
+        inward = np.clip((start - x) / SEAT_RAMP_MM, 0.0, 1.0)
+        return SEAT_RELIEF_MM * (0.5 - 0.5 * np.cos(np.pi * inward)) + END_FALL_PER_MM2 * np.maximum(x - end, 0.0) ** 2
+
     def top(self, x):
-        """The height of a press key's top: just under the bender's head."""
-        return self.lobes_z + die_height(self.head, x) - TOP_CLEARANCE_MM
+        """The height of a press key's top: just under the bender's head on its seats."""
+        return self.lobes_z + die_height(self.head, x) - TOP_CLEARANCE_MM - self.top_relief(x)
 
 
 @dataclass
@@ -377,6 +456,8 @@ _SEGMENTS = {
     "0": "abcdef", "1": "bc", "2": "abged", "3": "abgcd", "4": "fgbc",
     "5": "afgcd", "6": "afgedc", "7": "abc", "8": "abcdefg", "9": "abcfgd",
     "A": "abcefg", "B": "cdefg", "P": "abefg",
+    # A twist gauge's T, as a seven-segment display shows it: a small t.
+    "T": "defg",
 }
 
 
@@ -436,7 +517,6 @@ class KeyCheck:
     plate_clear_of_key_mm: float  # the rest of the plate to the key, at its closest
     plate_clear_of_head_mm: float  # the plate to the bender's head, at its closest
     pin_clear_mm: float  # each pin to its hole's wall, at its closest
-    stress_mpa: float  # in the key at DESIGN_FORCE_N on the post
     opening_mm: float  # how far the head must open to take the plate and key
     lobes_flat: bool  # the two lobes lie on the faces at the stop
 
@@ -446,9 +526,36 @@ class KeyCheck:
             self.plate_clear_of_key_mm >= -TOUCH_MM
             and self.plate_clear_of_head_mm >= -TOUCH_MM
             and self.pin_clear_mm >= -TOUCH_MM
-            and self.stress_mpa <= KEY_STRESS_LIMIT_MPA
             and self.lobes_flat
         )
+
+
+@dataclass
+class KeyStrength:
+    """What solving a press key for its stress found, ``DESIGN_FORCE_N`` on the post."""
+
+    seated_mpa: float  # the most tension in it, the head bearing on both seats
+    edge_mpa: float  # the same, the head bearing on the inner or the outer edges of the seats only
+    edge: str  # which: "inner" or "outer"
+    compression_mpa: float  # the most compression in it, seated
+    bearing_mpa: float  # the head's mean pressure on the seats
+    strength_mpa: float  # what its resin takes, sterilised
+    where: np.ndarray  # where the most tension is, seated, in the key's frame
+
+    @property
+    def margin(self) -> float:
+        """How many times its tension, seated as measured, the resin takes."""
+        return self.strength_mpa / max(self.seated_mpa, 1e-9)
+
+    @property
+    def breaks_at_n(self) -> float:
+        """The force on the post at which it would crack, the head bearing wherever on its
+        seats is worst: a brittle resin cracks where its tension reaches its strength."""
+        return DESIGN_FORCE_N * self.strength_mpa / max(self.seated_mpa, self.edge_mpa, 1e-9)
+
+    @property
+    def ok(self) -> bool:
+        return self.margin >= KEY_SAFETY_FACTOR - 1e-9 and self.breaks_at_n >= MISUSE_FORCE_N
 
 
 @dataclass
@@ -520,12 +627,26 @@ class BendingGuide:
     deviation_mm: float = 0.0
     #: Maps a released angle to the angle to load it to, degrees.
     overbend: object = None
+    #: What the keys are printed in (``mandiplan.resins.Resin``), and how they are sterilised.
+    resin: object = None
+    sterilisation: str = "steam_134"
+    #: Bridges whose twist is made on its own, with irons, after the presses.
+    twisted_apart: set = field(default_factory=set)
     _checks: dict = field(default_factory=dict)
+    _strengths: dict = field(default_factory=dict)
 
     # -- what to do -------------------------------------------------------
 
     def instruction(self, key: BendKey) -> str:
         a, b = key.bridge + 1, key.bridge + 2
+        if key.kind == "twist":
+            return (
+                f"Key {key.name} checks the twist between holes {a} and {b}, {key.angle_deg:.0f} deg. Grip the "
+                f"plate either side of the bridge with twisting irons, or wands screwed into holes {a} and {b}, "
+                "and turn them in opposite directions a little at a time. Lay the plate on the key after each go, "
+                f"its round pin in hole {a}: it is right when the plate lies flat on both faces with the pins in "
+                "their holes."
+            )
         if key.check:
             held = ", ".join(str(i + 1) for i in key.pinned)
             return (
@@ -542,8 +663,8 @@ class BendingGuide:
             return f"{seat} Lever the plate down onto the key until it lies flat on it."
         return (
             f"{seat} Put the key up into the bender's arch, the post under the bridge between the two holes. "
-            f"Squeeze until the plate lies flat on the key: it bends {key.angle_deg:.1f} deg and stops there, "
-            "however hard you squeeze. Let go."
+            f"Squeeze until the plate lies flat on the key: it bends {key.angle_deg:.1f} deg and stops there. "
+            "Squeeze no harder than it takes to get there, and let go."
         )
 
     def instructions(self) -> list[str]:
@@ -585,10 +706,14 @@ class BendingGuide:
         for joint in self.joints:
             in_key = next((k for k in self.keys if k.bridge == joint.index and k.kind == "in_plane"), None)
             out_key = next((k for k in self.keys if k.bridge == joint.index and k.kind == "out_of_plane"), None)
+            twist_key = next((k for k in self.keys if k.bridge == joint.index and k.kind == "twist"), None)
             phi = joint.in_plane_made_deg if in_key is not None and in_key.number < upto else 0.0
             done = out_key is not None and out_key.number < upto
             theta = joint.out_of_plane_made_deg if done else 0.0
-            tau = joint.twist_made_deg if done else 0.0
+            if twist_key is not None:
+                tau = joint.twist_made_deg if twist_key.number < upto else 0.0
+            else:
+                tau = joint.twist_made_deg if done else 0.0
             applied.append(_compose(phi, theta, tau))
         return applied
 
@@ -659,6 +784,63 @@ class BendingGuide:
     def checks(self) -> list[KeyCheck]:
         return [self.check(key) for key in self.keys]
 
+    def strength_mpa(self) -> float:
+        """What a key takes in tension, in this resin once sterilised, MPa."""
+        return float(self.resin.strength_mpa(self.sterilisation))
+
+    def strength(self, key: BendKey) -> KeyStrength | None:
+        """The stress solved for in ``key`` at a hard squeeze; None if nothing presses on it."""
+        if key.number not in self._strengths:
+            self._strengths[key.number] = key_strength(self, key)
+        return self._strengths[key.number]
+
+    def strengths(self) -> list[KeyStrength | None]:
+        return [self.strength(key) for key in self.keys]
+
+    def strength_warnings(self) -> list[str]:
+        """Keys the resin may not hold, in words: one line for them all, with the resins
+        in the table that would hold every one."""
+        from ..resins import cycle_words, resins
+
+        found = [(key, self.strength(key)) for key in self.keys]
+        found = [(key, result) for key, result in found if result is not None]
+        short = [(key, result) for key, result in found if not result.ok]
+        if not short:
+            return []
+
+        def holds(strength: float) -> bool:
+            return all(
+                strength / max(r.seated_mpa, 1e-9) >= KEY_SAFETY_FACTOR - 1e-9
+                and DESIGN_FORCE_N * strength / max(r.seated_mpa, r.edge_mpa, 1e-9) >= MISUSE_FORCE_N
+                for _, r in found
+            )
+
+        resin = getattr(self.resin, "name", "the resin")
+        cycle = cycle_words(self.sterilisation)
+        listed = "; ".join(
+            f"{key.name}, {r.margin:.1f} times, cracking at about {r.breaks_at_n / 1000:.1f} kN" for key, r in short
+        )
+        line = (
+            f"{len(short)} of the {len(found)} press keys may not take the hardest squeeze in {resin} "
+            f"({short[0][1].strength_mpa:.0f} MPa after {cycle}): {listed}. A key is wanted to take "
+            f"{KEY_SAFETY_FACTOR:.0f} times the tension of {DESIGN_FORCE_N / 1000:.0f} kN on the post, and not to "
+            f"crack below {MISUSE_FORCE_N / 1000:.0f} kN even if the bender's head bears on one edge of its seats."
+        )
+        other_cycles = [
+            cycle_words(name) for name in ("steam_121", "steam_134", "low_temperature")
+            if name != self.sterilisation and self.resin is not None and holds(self.resin.strength_mpa(name))
+        ]
+        stronger = [
+            r.name for r in resins()
+            if r.medical and getattr(self.resin, "id", None) != r.id and holds(r.strength_mpa(self.sterilisation))
+        ]
+        if other_cycles:
+            line += f" Sterilised by {other_cycles[0]} instead, {resin} would hold them all."
+        if stronger:
+            line += f" These resins would hold them all: {', '.join(stronger)}."
+        line += " Otherwise squeeze each key only until the plate lies flat on it, and no harder."
+        return [line]
+
     def check_warnings(self) -> list[str]:
         """What following each key's press found wrong, in words."""
         out = []
@@ -666,12 +848,6 @@ class BendingGuide:
             result = self.check(key)
             if result.ok:
                 continue
-            if result.stress_mpa > KEY_STRESS_LIMIT_MPA:
-                out.append(
-                    f"Key {key.name} is thin across its fold for a bend with this much twist: about "
-                    f"{result.stress_mpa:.0f} MPa in it at a hard squeeze. Give the twist with twisting irons first, "
-                    "then squeeze it on the key gently."
-                )
             if min(result.plate_clear_of_key_mm, result.plate_clear_of_head_mm) < -TOUCH_MM:
                 out.append(f"Key {key.name}: the plate touches the key or the head outside its two lobes during the press.")
             if result.pin_clear_mm < -TOUCH_MM:
@@ -722,7 +898,7 @@ def _check_key(guide: BendingGuide, key: BendKey) -> KeyCheck:
         pin_clear = min(_pin_clearance(pin, places[i], frames[i], guide) for pin, i in zip(pins, key.pinned))
         points = _lobe_points(places, frames, width_half, t)
         clear_tray = float(np.min(key.parts[0].field(tuple(points.T))))
-        return KeyCheck(clear_tray, float("inf"), pin_clear, 0.0, 0.0, True)
+        return KeyCheck(clear_tray, float("inf"), pin_clear, 0.0, True)
     body = key.parts[0]
     held = (key.bridge, key.bridge + 1)
     clear_key = clear_head = pin_clear = float("inf")
@@ -742,8 +918,7 @@ def _check_key(guide: BendingGuide, key: BendKey) -> KeyCheck:
     rims = _lobe_points(places[list(held)], frames[list(held)], 0.8 * lobe_half, t, 8)
     gaps = body.face_field(tuple(rims.T))
     flat = bool(np.sum(np.abs(gaps) < 0.05) >= len(rims) // 2 and np.min(gaps) > -0.05)
-    return KeyCheck(clear_key, clear_head, pin_clear, key_stress_mpa(key, DESIGN_FORCE_N, lobe_half),
-                    key.loading_depth_mm, flat)
+    return KeyCheck(clear_key, clear_head, pin_clear, key.loading_depth_mm, flat)
 
 
 def _pin_clearance(pin: GuidePart, centre, frame, guide: BendingGuide) -> float:
@@ -769,33 +944,90 @@ def _pin_clearance(pin: GuidePart, centre, frame, guide: BendingGuide) -> float:
     return best
 
 
-def key_stress_mpa(key: BendKey, force_n: float, lobe_half: float) -> float:
-    """The nominal bending stress in a press key with ``force_n`` on the post, MPa.
+def _parts_field(parts, points: np.ndarray) -> np.ndarray:
+    out = np.full(len(points), np.inf)
+    for part in parts:
+        rel = (points - part.centre) @ part.frame
+        out = np.minimum(out, part.field((rel[:, 0], rel[:, 1], rel[:, 2])))
+    return out
 
-    The key is a short beam: the plate pushes up on its two faces, the head down on its
-    top. Where on its top is not known for a head measured by eye, so the worst of three
-    is taken: spread along it, all at its middle, all at its two ends.
+
+def key_strength(guide: BendingGuide, key: BendKey, step: float = FEA_STEP_MM) -> KeyStrength | None:
+    """The stress in a press key as printed, ``DESIGN_FORCE_N`` on the post, by finite
+    elements (``voxel_fea``). None for a key nothing presses on: a tray, a gauge, a
+    lever kit's block.
+
+    The plate pushes on each face over its lobe, square to the face, half the post's
+    force up through each; the head holds the key where it bears on it. Three ways it
+    may bear: on both seats whole, as the head was measured, and on their inner or their
+    outer edges only, as a head flatter or rounder than measured would.
+
+    The tension that matters is across the fold, between the two pins: there a crack
+    parts the key in two. It is read at the surface (``Result.surface_principal``) and
+    raised by ``MESH_ALLOWANCE``. The inside corners at the pins' roots and the edges of
+    where the head is taken to hold the key have no finite peak in a model like this one
+    and are left out: the first is crushed rather than pulled, the plate's lobe pressing
+    round it, and the second is an artefact of holding the key there rigidly.
     """
+    from . import voxel_fea
+
     body = key.parts[0]
-    if key.check or body.lever_floor is not None:
-        return 0.0
+    if key.check or not isinstance(body, KeyBody) or body.lever_floor is not None:
+        return None
+    parts = [part for part in key.parts if part.name in ("key", "pin")]  # not the raised name
+    lo = np.min([p.centre - np.abs(p.frame) @ p.half for p in parts], axis=0) - step
+    hi = np.max([p.centre + np.abs(p.frame) @ p.half for p in parts], axis=0) + step
+    solid = voxel_fea.voxelize(lambda q: _parts_field(parts, q), lo, hi, step)
+    faces = voxel_fea.exposed_faces(solid)
+    centres, normals, _ = faces
+    lobe = guide._lobe_half()
+    hole_radius = 0.5 * guide.hole_diameter_mm
+    loads = 0.0
+    for (point, normal), hole in zip(key.faces, (key.hole_a, key.hole_b)):
+        normal = np.asarray(normal, dtype=float)
+        off = (centres - point) @ normal
+        rel = centres - hole
+        spread = np.linalg.norm(rel - np.outer(rel @ normal, normal), axis=1)
+        under = (
+            (np.abs(off) < 0.75 * step) & (spread > hole_radius + HOLE_EDGE_MM) & (spread < lobe)
+            & (normals @ normal < -0.5)
+        )
+        force = normal * DESIGN_FORCE_N / (2.0 * max(abs(float(normal[2])), 0.2))
+        loads = loads + voxel_fea.surface_load(solid, faces, under, force)
+    reach = np.abs(centres[:, 0])
+    upper = (np.abs(centres[:, 2] - body.top(centres[:, 0])) < 0.9 * step) & (normals[:, 2] > -0.5)
+    start, end = body.seat
+    seats = upper & (reach >= start) & (reach <= end)
+    edge = min(1.2, 0.45 * (end - start))
+    cases = {"seated": seats, "inner": seats & (reach < start + edge), "outer": seats & (reach > end - edge)}
+    found = {}
+    for name, where in cases.items():
+        if where.sum() < 4:
+            continue
+        found[name] = voxel_fea.solve(
+            solid, float(getattr(guide.resin, "modulus_mpa", 2000.0)), 0.35,
+            voxel_fea.surface_nodes(solid, faces, where), loads,
+        )
+    fold = min(abs(float(key.hole_a[0])), abs(float(key.hole_b[0]))) - hole_radius - 0.5
+    peaks = {}
+    for name, result in found.items():
+        points, principal = result.surface_principal()
+        across = np.abs(points[:, 0]) < fold
+        tension = np.where(across, principal[:, 2], -np.inf)
+        at = int(np.argmax(tension))
+        peaks[name] = (MESH_ALLOWANCE * float(tension[at]), points[at])
+    edges = {name: peaks[name][0] for name in ("inner", "outer") if name in peaks}
+    worst = max(edges, key=edges.get) if edges else "inner"
     width = body.y_range[1] - body.y_range[0]
-    reach = body.x_reach
-    xs = np.linspace(0.0, reach - 1e-3, 200)
-    heights = np.maximum(body.top(xs) - body.underside(xs), 0.1)
-    channel = body.channel_radius
-    heights = np.where(xs < channel, np.maximum(heights - channel * np.sqrt(np.maximum(1.0 - (xs / channel) ** 2, 0.0)), 0.1), heights)
-    inner = max(abs(float(key.hole_a[0])) - lobe_half, channel)
-    outer = body.face_end
-    half = 0.5 * force_n
-    q = half / max(outer - inner, 1e-6)
-    s0 = np.maximum(xs, inner)
-    plate = np.where(outer > s0, 0.5 * q * ((outer - xs) ** 2 - (s0 - xs) ** 2), 0.0)
-    worst = 0.0
-    for head in (0.5 * half / reach * (reach - xs) ** 2, np.zeros_like(xs), half * (reach - xs)):
-        stress = 6.0 * np.abs(plate - head) / (width * heights**2)
-        worst = max(worst, float(stress.max()))
-    return worst
+    return KeyStrength(
+        seated_mpa=peaks["seated"][0],
+        edge_mpa=edges.get(worst, peaks["seated"][0]),
+        edge=worst,
+        compression_mpa=found["seated"].peak_compression_mpa,
+        bearing_mpa=DESIGN_FORCE_N / max(2.0 * (end - start) * width, 1e-6),
+        strength_mpa=guide.strength_mpa(),
+        where=peaks["seated"][1],
+    )
 
 
 def _laid_flat(turns_deg: np.ndarray, pitches: np.ndarray) -> np.ndarray:
@@ -912,6 +1144,8 @@ def plan_bending_guide(
     play_mm: float = 0.1,
     hole_length_mm: float | None = None,
     head=None,
+    resin=None,
+    sterilisation: str = "steam_134",
 ) -> BendingGuide:
     """The keys that take a supplied plate into a planned shape.
 
@@ -919,8 +1153,14 @@ def plan_bending_guide(
     planned. ``overbend`` maps a released angle in degrees to the angle to load it to.
     ``play_mm`` is the fit of a pin's base in its hole per side, ``hole_length_mm`` the
     bore's length along the plate if oval, and ``head`` the bender's head, if it was
-    measured, in place of the kit's.
+    measured, in place of the kit's. ``resin`` (``mandiplan.resins.Resin``) is what the
+    keys are printed in and ``sterilisation`` how they are sterilised, for their strength.
     """
+    if resin is None:
+        from ..resins import default_resin
+
+        resin = default_resin()
+    resin.strength_mpa(sterilisation)  # an unknown sterilisation is refused here
     head = head if head is not None else kit.head
     sc = np.asarray(supplied_centres, dtype=float)
     centres = np.asarray(bent_centres, dtype=float)
@@ -984,8 +1224,28 @@ def plan_bending_guide(
         head=head, width_mm=float(width_mm), thickness_mm=float(thickness_mm),
         hole_diameter_mm=float(hole_diameter_mm), hole_stretch_mm=stretch, play_mm=float(play_mm),
         pin_diameter_mm=2.0 * (hole_radius - float(play_mm)), alloy_name=alloy_name, overbend=overbend,
+        resin=resin, sterilisation=sterilisation,
     )
     warnings = guide.warnings
+    # What the plate's maker allows one bridge.
+    for joint in joints:
+        holes = f"Holes {joint.index + 1}-{joint.index + 2}"
+        if abs(joint.in_plane_made_deg) > MAKER_IN_PLANE_LIMIT_DEG:
+            warnings.append(
+                f"{holes} turn {abs(joint.in_plane_made_deg):.0f} deg in the plate's own plane: DePuy Synthes "
+                f"calls more than {MAKER_IN_PLANE_LIMIT_DEG:.0f} deg at one bridge excessive. Spread the turn over "
+                "the next bridge, or choose a plate shaped closer to the jaw."
+            )
+        if abs(joint.out_of_plane_made_deg) > MAKER_OUT_OF_PLANE_LIMIT_DEG:
+            warnings.append(
+                f"{holes} curve {abs(joint.out_of_plane_made_deg):.0f} deg: DePuy Synthes calls a bend of more "
+                f"than {MAKER_OUT_OF_PLANE_LIMIT_DEG:.0f} deg between two holes sharp. Spread it over the next bridge."
+            )
+        if abs(joint.twist_made_deg) > MAKER_TWIST_LIMIT_DEG:
+            warnings.append(
+                f"{holes} twist {abs(joint.twist_made_deg):.0f} deg: DePuy Synthes calls more than "
+                f"{MAKER_TWIST_LIMIT_DEG:.0f} deg of twist at one bridge excessive."
+            )
 
     # The order: in the plate's own plane first, then out of it, as the plate's maker says.
     schedule = []
@@ -999,6 +1259,8 @@ def plan_bending_guide(
                     f"plate's own plane, which {kit.name} cannot do."
                 )
     in_plane_made_at = {joint.index for kind, joint in schedule}
+    # Twist more than a press gives is made last, with irons, on a gauge of its own.
+    twisted_apart = []
     for joint in joints:
         if max(abs(joint.out_of_plane_made_deg), abs(joint.twist_made_deg)) >= MIN_BEND_DEG:
             if not kit.can_make("out_of_plane") and abs(joint.out_of_plane_made_deg) >= MIN_BEND_DEG:
@@ -1007,17 +1269,20 @@ def plan_bending_guide(
                     f"which {kit.name} cannot do."
                 )
                 continue
-            schedule.append(("out_of_plane", joint))
-            if abs(joint.twist_made_deg) > MAX_PRESSED_TWIST_DEG and not kit.can_twist:
-                warnings.append(
-                    f"Holes {joint.index + 1}-{joint.index + 2} twist {abs(joint.twist_made_deg):.0f} deg: more than a "
-                    "press gives reliably. Start it with twisting irons before the key."
-                )
+            apart = abs(joint.twist_made_deg) > MAX_PRESSED_TWIST_DEG and not kit.can_twist
+            if abs(joint.out_of_plane_made_deg) >= MIN_BEND_DEG or not apart:
+                schedule.append(("out_of_plane", joint))
+            if apart:
+                twisted_apart.append(joint)
+    out_of_plane_made_at = {joint.index for kind, joint in schedule if kind == "out_of_plane"}
+    schedule.extend(("twist", joint) for joint in twisted_apart)
+    guide.twisted_apart = {joint.index for joint in twisted_apart}
 
     for number, (kind, joint) in enumerate(schedule, 1):
         a0, b0, pa0, pb0 = data[joint.index]
-        key = BendKey(number=number, bridge=joint.index, kind=kind,
-                      name=f"{'A' if kind == 'in_plane' else 'B'}{joint.index + 1}", angle_deg=0.0, stop_angle_deg=0.0)
+        letter = {"in_plane": "A", "out_of_plane": "B", "twist": "T"}[kind]
+        key = BendKey(number=number, bridge=joint.index, kind=kind, name=f"{letter}{joint.index + 1}",
+                      angle_deg=0.0, stop_angle_deg=0.0)
         guide.keys.append(key)
         key.applied_before = guide._made(number)
         key.lobe_a = (a0, pa0)
@@ -1027,15 +1292,23 @@ def plan_bending_guide(
             key.turn_made = _compose(joint.in_plane_made_deg, 0.0, 0.0)
             key.turn_start = key.turn_stop = key.turn_made
             _build_check_key(guide, key)
+        elif kind == "twist":
+            phi = joint.in_plane_made_deg if joint.index in in_plane_made_at else 0.0
+            theta = joint.out_of_plane_made_deg if joint.index in out_of_plane_made_at else 0.0
+            key.angle_deg = key.stop_angle_deg = abs(joint.twist_made_deg)
+            key.turn_start = _compose(phi, theta, 0.0)
+            key.turn_made = key.turn_stop = _compose(phi, theta, joint.twist_made_deg)
+            _build_press_key(guide, key, b0, pb0, gauge=True)
         else:
             phi = joint.in_plane_made_deg if joint.index in in_plane_made_at else 0.0
-            size = float(np.hypot(joint.out_of_plane_made_deg, joint.twist_made_deg))
+            twist = 0.0 if joint.index in guide.twisted_apart else joint.twist_made_deg
+            size = float(np.hypot(joint.out_of_plane_made_deg, twist))
             stop = stop_of(size)
             scale = stop / max(size, 1e-9)
             key.angle_deg, key.stop_angle_deg = size, stop
             key.turn_start = _compose(phi, 0.0, 0.0)
-            key.turn_made = _compose(phi, joint.out_of_plane_made_deg, joint.twist_made_deg)
-            key.turn_stop = _compose(phi, joint.out_of_plane_made_deg * scale, joint.twist_made_deg * scale)
+            key.turn_made = _compose(phi, joint.out_of_plane_made_deg, twist)
+            key.turn_stop = _compose(phi, joint.out_of_plane_made_deg * scale, twist * scale)
             _build_press_key(guide, key, b0, pb0)
 
     if head.kind == "three_point":
@@ -1054,10 +1327,12 @@ def plan_bending_guide(
     return guide
 
 
-def _build_press_key(guide: BendingGuide, key: BendKey, b0, pb0) -> None:
-    """A press key, in its own frame, for a bend out of the plate's plane."""
+def _build_press_key(guide: BendingGuide, key: BendKey, b0, pb0, gauge: bool = False) -> None:
+    """A press key, in its own frame, for a bend out of the plate's plane; or, if
+    ``gauge``, a block the plate is laid on to check a twist made by hand, its faces the
+    plate's two lobes as the finished bridge holds them."""
     head = guide.head
-    lever = head.kind == "lever"
+    lever = head.kind == "lever" or gauge
     t, width = guide.thickness_mm, guide.width_mm
     half = _half(key.turn_stop)
     a0, pa0 = key.lobe_a
@@ -1106,7 +1381,27 @@ def _build_press_key(guide: BendingGuide, key: BendKey, b0, pb0) -> None:
     if direction[1] < 0.0:
         direction = -direction
 
-    if lever:
+    if lever and gauge:
+        # A block under the plate's two lobes, its floor flat on the bench. Twisted, the
+        # two faces meet across the bridge with a step: a channel takes the bridge there.
+        ys = np.linspace(y_range[0], y_range[1], 23)
+        fold = np.array([[height_at(plane_a, 0.0, y), height_at(plane_b, 0.0, y)] for y in ys])
+        ridge_z = float(fold.min())
+        lowest = min(
+            min(height_at(plane_a, x, y) for x in (-face_end, 0.0) for y in y_range),
+            min(height_at(plane_b, x, y) for x in (0.0, face_end) for y in y_range),
+        )
+        floor = lowest - LEVER_BASE_MM
+        channel = max(RIDGE_RELIEF_MM, float(fold.max()) - ridge_z + 0.75 * RIDGE_RELIEF_MM)
+        top_z = float(fold.max())
+        body = KeyBody(
+            centre=np.zeros(3), frame=np.eye(3),
+            half=np.array([x_reach + 1.0, y_bound, max(abs(floor), abs(top_z)) + 2.0]),
+            name="key", planes=(plane_a, plane_b), head=head, face_end=face_end, y_range=y_range,
+            x_reach=x_reach, ridge=(np.array([0.0, 0.0, ridge_z - 0.25 * RIDGE_RELIEF_MM]), np.array([0.0, 1.0, 0.0])),
+            channel_radius=channel, lever_floor=floor, lever_top=top_z + 1.0, gauge=True,
+        )
+    elif lever:
         ridge_z = min(height(plane_a, 0.0), height(plane_b, 0.0))
         drop = abs(height(plane_a, -face_end) - height(plane_a, 0.0))
         floor = ridge_z - LEVER_BASE_MM - drop
@@ -1117,6 +1412,7 @@ def _build_press_key(guide: BendingGuide, key: BendKey, b0, pb0) -> None:
             x_reach=x_reach, ridge=(np.array([0.0, 0.0, ridge_z]), direction),
             lever_floor=floor, lever_top=ridge_z - 0.25,
         )
+    if lever:
         key.parts = [body]
         key.lobes_z = ridge_z
         key.post_top_z = ridge_z + t
@@ -1128,11 +1424,16 @@ def _build_press_key(guide: BendingGuide, key: BendKey, b0, pb0) -> None:
         fold = np.array([[height_at(plane_a, 0.0, y), height_at(plane_b, 0.0, y)] for y in ys])
         ridge_z = float(fold.max())
         channel = max(RIDGE_RELIEF_MM, ridge_z - float(fold.min()) + 0.75 * RIDGE_RELIEF_MM)
+        # The seats, a little outboard of the holes: there the plate's push on the faces
+        # and the head's on the top come in line.
+        hole_x = 0.5 * (abs(float(hole_a[0])) + abs(float(hole_b[0])))
+        seat_start = hole_x + SEAT_FROM_HOLE_MM
+        seat_end = max(x_reach - SEAT_SHORT_OF_END_MM, min(seat_start + SEAT_MIN_MM, x_reach - 0.5))
         body = KeyBody(
             centre=np.zeros(3), frame=np.eye(3), half=np.zeros(3), name="key", planes=(plane_a, plane_b),
             head=head, lobes_z=0.0, face_end=face_end, y_range=y_range, x_reach=x_reach,
             ridge=(np.array([0.0, 0.0, ridge_z + 0.25 * RIDGE_RELIEF_MM]), np.array([0.0, 1.0, 0.0])),
-            channel_radius=channel,
+            channel_radius=channel, seat=(seat_start, seat_end),
         )
         key.parts = [body]
         # Where the head goes: as low as leaves its lobes clear of the plate the whole
@@ -1153,7 +1454,10 @@ def _build_press_key(guide: BendingGuide, key: BendKey, b0, pb0) -> None:
                 need = points[under, 2] + LOBE_GAP_MM - die_height(head, points[under, 0])
                 lobes_z = max(lobes_z, float(need.max()))
         end = float(body.underside(x_reach - 1e-3))
-        lobes_z = max(lobes_z, end + MIN_KEY_END_MM + TOP_CLEARANCE_MM - float(die_height(head, x_reach)))
+        lobes_z = max(
+            lobes_z,
+            end + MIN_KEY_END_MM + TOP_CLEARANCE_MM + float(body.top_relief(x_reach)) - float(die_height(head, x_reach)),
+        )
         # Straight up is not the nearest way to a lobe's round side: raise the head until
         # the plate is clear of it by the gap every way.
         beyond = np.vstack(beyond) if beyond else np.zeros((0, 3))
@@ -1174,6 +1478,8 @@ def _build_press_key(guide: BendingGuide, key: BendKey, b0, pb0) -> None:
         places, _ = guide.pose(key, 0.0)
         key.loading_depth_mm = float(lobes_z - (0.5 * (places[key.bridge][2] + places[key.bridge + 1][2]) - 0.5 * t))
 
+    if gauge:
+        key.check = True
     radius = 0.5 * guide.hole_diameter_mm
     for hole, lobe, normal, relief in ((hole_a, a_key, normal_a, 0.0), (hole_b, b_key, normal_b, DIAMOND_RELIEF_MM)):
         key.parts.append(_pin(hole, normal, lobe[:, 0], offset, t, radius, guide.hole_stretch_mm, guide.play_mm, relief))

@@ -9,13 +9,19 @@ from vtkmodules.util.numpy_support import vtk_to_numpy
 from make_leg_phantom import LegSpec, make_leg_phantom
 from mandiplan.geometry.fibula import find_fibulae
 from mandiplan.geometry.fibula_guide import (
+    CAGE_GAP_MM,
+    CAGE_PINS,
+    DRILL_BONE_MM,
     GAP_MM,
     REACH_MM,
     SLOT_MM,
+    SLOT_PLAY_MM,
     SLOT_REACH_MM,
     check_guide,
     guide_field_on,
     plan_guide,
+    plate_drills,
+    slot_width,
 )
 from mandiplan.geometry.fibula_plan import choose_joints, defect_course, plan_fibula, section_rim, with_guide
 from mandiplan.render.bending_guide_mesh import _is_closed
@@ -174,3 +180,156 @@ def test_a_screw_stays_in_its_piece_however_steep_the_ends(leg):
     *_, check = _made(leg, plan, "lateral")
     assert check.ok, check.lines()
     assert check.screw_margin_mm >= 2.0
+
+
+# -- the blade, the plate's holes, the harvest guide and the cage ---------------
+
+
+def _made_with(leg, plan, **kwargs):
+    volume, fibula, surface, points = leg
+    guide = plan_guide(plan, fibula, points, "lateral", **kwargs)
+    grid = guide_grid(guide, volume, fibula, 200.0)
+    solid = guide_field_on(guide, grid)
+    mesh = guide_polydata(guide, grid, solid)
+    check = check_guide(guide, plan, grid, solid, clearance_to_bone(mesh, surface))
+    return guide, grid, mesh, check
+
+
+def _plate_in_the_jaw(leg, plan, lift=1.5):
+    """A plate along the graft's lateral face as it lies in the jaw: two holes in
+    each piece, a third and two thirds along it, each centre ``lift`` off the bone
+    and its axis out of it."""
+    _, fibula, _, points = leg
+    centres, axes = [], []
+    for piece in plan.pieces:
+        lo, hi = sorted((piece.s_distal, piece.s_proximal))
+        for s_mm in (lo + (hi - lo) / 3.0, lo + 2.0 * (hi - lo) / 3.0):
+            line = fibula.point_at(float(s_mm))
+            side = fibula.side_at(float(s_mm), "lateral")
+            rel = points - line
+            near = np.abs(rel @ (fibula.point_at(float(s_mm) + 1.0) - line)) < 1.0
+            near &= np.linalg.norm(rel - np.outer(rel @ side, side), axis=1) < 3.0
+            out = float((rel[near] @ side).max())
+            centres.append(piece.to_jaw.apply(line + (out + lift) * side))
+            axes.append(piece.to_jaw.rotation @ side)
+    return np.array(centres), np.array(axes)
+
+
+@pytest.fixture(scope="module")
+def drilled(leg, lateral):
+    plan = lateral[0]
+    centres, axes = _plate_in_the_jaw(leg, plan)
+    drills, refused = plate_drills(plan, leg[3], centres, axes, 1.5)
+    return plan, drills, refused, len(centres)
+
+
+def test_the_slots_are_set_by_the_blade(leg, lateral):
+    plan = lateral[0]
+    _, fibula, _, points = leg
+    assert slot_width(0.38) == pytest.approx(0.38 + 2.0 * SLOT_PLAY_MM)
+    thin = plan_guide(plan, fibula, points, "lateral", blade_mm=0.38)
+    assert thin.slot_mm == pytest.approx(slot_width(0.38))
+    assert all(c.slot_mm == pytest.approx(thin.slot_mm) for c in thin.cuts)
+    # A slot given outright is taken as given; one no wider than the blade is refused.
+    assert plan_guide(plan, fibula, points, "lateral", blade_mm=0.6, slot_mm=0.9).slot_mm == pytest.approx(0.9)
+    with pytest.raises(ValueError):
+        plan_guide(plan, fibula, points, "lateral", blade_mm=0.6, slot_mm=0.6)
+
+
+def test_the_plates_holes_come_back_to_the_leg_on_their_pieces(drilled):
+    plan, drills, refused, holes = drilled
+    # Every hole lands on its own piece, its whole path through the bone clear of the cuts.
+    assert not refused and len(drills) == holes == 2 * len(plan.pieces)
+    assert sorted(d.piece for d in drills) == sorted(2 * [p.number for p in plan.pieces])
+    for drill in drills:
+        assert drill.entry > -4.0 and drill.exit < drill.entry - 5.0  # through both cortices
+        assert abs(float(np.linalg.norm(drill.direction)) - 1.0) < 1e-9
+
+
+def test_a_hole_whose_drill_would_come_out_through_a_cut_is_not_drilled(leg, lateral):
+    plan = lateral[0]
+    _, fibula, _, points = leg
+    piece = max(plan.pieces, key=lambda p: p.length_mm)
+    lo, hi = sorted((piece.s_distal, piece.s_proximal))
+    s_mm = lo + (hi - lo) / 3.0
+    line = fibula.point_at(s_mm)
+    side = fibula.side_at(s_mm, "lateral")
+    up = fibula.point_at(s_mm + 1.0) - line
+    up = up / np.linalg.norm(up)
+    rel = points - line
+    near = (np.abs(rel @ up) < 1.0) & (np.linalg.norm(rel - np.outer(rel @ side, side), axis=1) < 3.0)
+    out = float((rel[near] @ side).max())
+    holes = []
+    for lean in (0.0, 60.0):  # straight in, and leaning so it goes down through the bone
+        a = np.radians(lean)
+        axis = np.cos(a) * side + np.sin(a) * up
+        holes.append((piece.to_jaw.apply(line + out * side + 1.5 * axis), piece.to_jaw.rotation @ axis))
+    centres, axes = (np.array(x) for x in zip(*holes))
+    drills, refused = plate_drills(plan, points, centres, axes, 1.5)
+    # Straight in it stays in its piece; leaning, it would come out through the cut below.
+    assert [d.hole for d in drills] == [1]
+    assert [hole for hole, _ in refused] == [2] and "would come out through a cut" in refused[0][1]
+
+
+def test_a_guide_drills_the_plates_holes_in_use(leg, lateral, drilled):
+    plan, drills, _, _ = drilled
+    guide, _, mesh, check = _made_with(leg, plan, drills=drills)
+    assert check.ok, check.lines()
+    assert _is_closed(mesh)
+    assert guide.drills and check.drills == len(guide.drills)
+    # A drill run down every sleeve stays in its own piece, clear of its cuts,
+    # through both cortices, and its bore is open all the way.
+    assert check.drill_margin_mm >= DRILL_BONE_MM
+    assert check.drill_clear_mm > 0.0
+    assert any("drilled through it" in line for line in check.lines())
+    # The guide's own screws keep clear of the drills' sleeves.
+    for screw in guide.screws:
+        for drill in guide.drills:
+            rel = screw.point - drill.point
+            off = rel - (rel @ drill.direction) * drill.direction
+            assert np.linalg.norm(off) > drill.sleeve_radius or abs(float(rel @ guide.axis)) > drill.sleeve_radius
+
+
+def test_a_harvest_guide_cuts_the_graft_out_and_drills_it(leg, drilled):
+    plan, drills, _, _ = drilled
+    guide, _, mesh, check = _made_with(leg, plan, drills=drills, kind="harvest")
+    assert check.ok, check.lines()
+    assert _is_closed(mesh)
+    # Only the graft's two ends; the joints are left for the cage.
+    assert len(guide.cuts) == 2 and len(guide.openings) == 2
+    ends = {plan.pieces_up_the_leg()[0].number, plan.pieces_up_the_leg()[-1].number}
+    assert {s.piece for s in guide.screws} <= ends
+    assert guide.drills
+    assert any("left for the cage" in line for line in check.lines())
+
+
+def test_the_cage_holds_the_graft_by_its_drilled_holes_while_the_joints_are_cut(leg, lateral, drilled):
+    plan, drills, _, _ = drilled
+    harvest = _made_with(leg, plan, drills=drills, kind="harvest")[0]
+    cage, _, mesh, check = _made_with(leg, plan, drills=drills, kind="cage")
+    assert check.ok, check.lines()
+    assert _is_closed(mesh)
+    # The joints' cuts, two to a joint, and none at the graft's ends.
+    assert len(cage.cuts) == 2 * (len(plan.pieces) - 1)
+    assert sum(len(o.cuts) for o in cage.openings) == len(cage.cuts)
+    # Room for the muscle cuff, and a deeper guide for the blade than in the leg.
+    assert cage.gap_mm == pytest.approx(CAGE_GAP_MM)
+    assert check.bone_clear_mm >= CAGE_GAP_MM - 0.05
+    in_situ = lateral[1]
+    assert min(c.top for c in cage.cuts) > max(c.top for c in in_situ.cuts)
+    # Pinned through the very holes the harvest guide drilled: the same axes.
+    for pin in cage.drills:
+        twin = next(d for d in harvest.drills if d.hole == pin.hole)
+        assert np.allclose(pin.point, twin.point) and np.allclose(pin.direction, twin.direction)
+    # Every piece held by two pins or more, or a screw as well.
+    for piece in plan.pieces:
+        pins = cage.pins[piece.number]
+        assert pins >= CAGE_PINS or any(s.piece == piece.number for s in cage.screws), piece.number
+    assert check.lift_off_mm == 0.0 and check.kerf_into_piece_mm == 0.0
+
+
+def test_a_cage_needs_the_plates_holes_drilled_at_harvest(leg, lateral):
+    plan = lateral[0]
+    _, fibula, _, points = leg
+    with pytest.raises(ValueError, match="drilled"):
+        plan_guide(plan, fibula, points, "lateral", kind="cage")

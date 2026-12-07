@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDoubleSpinBox,
     QFormLayout,
@@ -17,6 +18,7 @@ from PyQt6.QtWidgets import (
 )
 
 from ..geometry.fibula_plan import MAX_PIECES
+from ..instruments import blades, drills_for
 from .theme import set_role
 
 
@@ -104,6 +106,39 @@ class FibulaPanel(QWidget):
             "side of the fibula that faces out of the jaw, its lateral side unless it is turned; "
             "a guide on that face needs its cuts further apart, so the graft takes more fibula."
         )
+        self.kind_box = QComboBox()
+        self.kind_box.addItem("One guide: every cut in the leg", "in_situ")
+        self.kind_box.addItem("Harvest guide, then a cage", "harvest")
+        self.kind_box.setToolTip(
+            "One guide makes every cut with the fibula still in the leg. Or a harvest guide makes "
+            "only the graft's two end cuts and drills the plate's holes; the graft, lifted out, is "
+            "pinned in a cage through those holes and its wedges are cut there, on the table."
+        )
+        self.blade_box = QComboBox()
+        for blade in blades():
+            self.blade_box.addItem(blade.label, blade.id)
+            self.blade_box.setItemData(self.blade_box.count() - 1, blade.basis(), Qt.ItemDataRole.ToolTipRole)
+        self.blade_box.addItem("A blade I have measured…", "custom")
+        self.blade_box.setToolTip(
+            "The saw blade the slots are sized to: its cut, the set of its teeth included, and play "
+            "each side. Makers' figures from the FDA's device database and their own documents."
+        )
+        self.custom_cut = _spin(0.2, 1.5, 0.01, " mm", graft.custom_cut_mm, 2)
+        self.custom_cut.setToolTip("The width the blade cuts, teeth and all: measure a cut in a test block.")
+        self.slot_play = _spin(0.0, 0.5, 0.05, " mm", graft.slot_play_mm, 2)
+        self.slot_play.setToolTip(
+            "Room each side of the blade's cut. 0.2 mm makes DePuy Synthes' 1.0 mm slot for a 0.6 mm "
+            "blade. A printed slot can come out a tenth or two narrower or wider: print the slot "
+            "test, try the blade in it, and set this from it."
+        )
+        self.drill_holes = QCheckBox("Drill the bent plate's holes through it")
+        self.drill_holes.setChecked(graft.drill_plate_holes)
+        self.drill_holes.setToolTip(
+            "Sleeves coaxial with the bent plate's holes, so the holes are drilled in the graft before "
+            "it is cut and the plate goes on by them. Needs the plate bent in step 4."
+        )
+        self.screw_box = QComboBox()
+        self.screw_box.setToolTip("The plate's screws, and the drill for them, as the plate's maker lists them.")
         self.guide_button = QPushButton("Make the cutting guide")
         self.guide_button.setToolTip(
             "Builds the guide at printing resolution and follows its use on the bone: seated, "
@@ -111,6 +146,13 @@ class FibulaPanel(QWidget):
         )
         self.guide_report = QLabel("")
         self.guide_report.setWordWrap(True)
+        self.plate_on_graft = QCheckBox("Bend the plate to the graft's pieces")
+        self.plate_on_graft.setChecked(session.plate_on_graft)
+        self.plate_on_graft.setToolTip(
+            "On: once the graft is planned, the plate is placed and bent on the kept jaw and the "
+            "fibula's pieces where the plan sets them, the bone it is screwed to. Off: on the "
+            "mirrored jaw, which the pieces only approximate."
+        )
         self.leg_view = QPushButton("Show the leg")
         self.leg_view.setCheckable(True)
         self.leg_view.setToolTip("The fibula as it lies in the leg, with the cuts and the pieces.")
@@ -138,6 +180,12 @@ class FibulaPanel(QWidget):
         form.addRow("Vessels leave from", self.pedicle_box)
         form.addRow("Turn about its line", self.roll)
         form.addRow("Guide sits on", self.face_box)
+        form.addRow("Guide", self.kind_box)
+        form.addRow("Saw blade", self.blade_box)
+        form.addRow("Measured cut", self.custom_cut)
+        form.addRow("Play each side", self.slot_play)
+        form.addRow("", self.drill_holes)
+        form.addRow("Plate's screws", self.screw_box)
         self.settings = QWidget()
         self.settings.setLayout(form)
 
@@ -149,6 +197,7 @@ class FibulaPanel(QWidget):
         layout.addWidget(self.vessels)
         layout.addWidget(self.warnings)
         layout.addWidget(self.table)
+        layout.addWidget(self.plate_on_graft)
         layout.addWidget(self.guide_button)
         layout.addWidget(self.guide_report)
         layout.addWidget(self.leg_view)
@@ -171,6 +220,14 @@ class FibulaPanel(QWidget):
         self.face_box.activated.connect(
             lambda _i: graft.set_setting("guide_face", self.face_box.currentData())
         )
+        self.kind_box.activated.connect(lambda _i: graft.set_setting("guide_kind", self.kind_box.currentData()))
+        self.blade_box.activated.connect(lambda _i: graft.set_setting("blade_id", self.blade_box.currentData()))
+        self.custom_cut.valueChanged.connect(lambda v: graft.set_setting("custom_cut_mm", v))
+        self.slot_play.valueChanged.connect(lambda v: graft.set_setting("slot_play_mm", v))
+        self.drill_holes.toggled.connect(lambda on: graft.set_setting("drill_plate_holes", on))
+        self.screw_box.activated.connect(lambda _i: graft.set_setting("screw_mm", self.screw_box.currentData()))
+        session.plate_changed.connect(self.refresh)
+        self.plate_on_graft.toggled.connect(session.set_plate_on_graft)
         self.guide_button.clicked.connect(self._make_guide)
         self.leg_view.toggled.connect(graft.set_leg_view)
         graft.changed.connect(self.refresh)
@@ -205,9 +262,38 @@ class FibulaPanel(QWidget):
         self.count_box.blockSignals(True)
         self.count_box.setCurrentIndex(max(self.count_box.findData(graft.piece_count), 0))
         self.count_box.blockSignals(False)
-        self.face_box.blockSignals(True)
-        self.face_box.setCurrentIndex(max(self.face_box.findData(graft.guide_face), 0))
-        self.face_box.blockSignals(False)
+        for box, value in ((self.face_box, graft.guide_face), (self.kind_box, graft.guide_kind),
+                           (self.blade_box, graft.blade_id)):
+            box.blockSignals(True)
+            box.setCurrentIndex(max(box.findData(value), 0))
+            box.blockSignals(False)
+        self.custom_cut.setEnabled(graft.blade_id == "custom")
+        self.drill_holes.blockSignals(True)
+        self.drill_holes.setChecked(graft.drill_plate_holes)
+        self.drill_holes.blockSignals(False)
+        self._fill_screws()
+
+    def _fill_screws(self) -> None:
+        graft = self.graft
+        asset = self.session.plate_asset
+        own = asset.screw_diameter_mm if asset is not None else 0.0
+        self.screw_box.blockSignals(True)
+        self.screw_box.clear()
+        sizes = drills_for(asset.brand) if asset is not None else []
+        self.screw_box.addItem(
+            f"The plate's own: {own:.1f} mm" if own else "The plate's own: not known", 0.0
+        )
+        if asset is not None and asset.screw_basis:
+            self.screw_box.setItemData(0, asset.screw_basis, Qt.ItemDataRole.ToolTipRole)
+        for size in sizes:
+            self.screw_box.addItem(size.label, size.screw_mm)
+            self.screw_box.setItemData(
+                self.screw_box.count() - 1, f"{size.note} {' '.join(size.sources)}".strip(), Qt.ItemDataRole.ToolTipRole
+            )
+        index = self.screw_box.findData(graft.screw_mm) if graft.screw_mm else 0
+        self.screw_box.setCurrentIndex(max(index, 0))
+        self.screw_box.setEnabled(graft.drill_plate_holes)
+        self.screw_box.blockSignals(False)
 
     def refresh(self) -> None:
         graft = self.graft
@@ -288,14 +374,38 @@ class FibulaPanel(QWidget):
 
     def _refresh_guide_report(self) -> None:
         graft = self.graft
-        check = graft.guide_check
-        if check is None:
-            text = (
-                "The cutting guide is made for the plan as it stands; change the plan and it is "
-                "made again." if graft.plan is not None else ""
-            )
-            _say(self.guide_report, text, "hint")
+        if graft.plan is None:
+            _say(self.guide_report, "", "hint")
             return
-        lines = check.lines()
-        head = "Followed in use, the guide works:" if check.ok else "Followed in use, the guide has a fault:"
-        _say(self.guide_report, head + "\n" + "\n".join(lines), "hint" if check.ok else "warning")
+        blade = graft.blade_lean_lines()
+        screws = self._screw_line()
+        if not graft.guide_parts:
+            text = (
+                "The cutting guide is made for the plan as it stands; change the plan, the blade "
+                "or the plate and it is made again."
+            )
+            _say(self.guide_report, "\n".join([text, *blade, *screws]), "hint")
+            return
+        lines = []
+        for part in graft.guide_parts:
+            check = part.check
+            head = f"Followed in use, the {part.name} works:" if check.ok else (
+                f"Followed in use, the {part.name} has a fault:"
+            )
+            lines.extend([head, *check.lines(), ""])
+        for hole, reason in graft.refused_drills:
+            lines.append(f"Plate hole {hole} is on the graft but not drilled: it {reason}.")
+        lines.extend([*blade, *screws])
+        _say(self.guide_report, "\n".join(lines).strip(), "hint" if graft.guide_ok else "warning")
+
+    def _screw_line(self) -> list[str]:
+        graft = self.graft
+        if not graft.drill_plate_holes:
+            return ["The plate's holes are not drilled through it."]
+        screw, drill = graft.plate_screws()
+        if self.session.bent_plate is None:
+            return ["Bend the plate (step 4) to drill its holes through the guide."]
+        if drill is None:
+            return [f"No drill is listed for {screw:.1f} mm screws in this plate's system."]
+        how = "" if drill.stated else ", read from the drills its maker lists for that size"
+        return [f"The plate's holes are drilled {drill.drill_mm:.1f} mm, for {screw:.1f} mm screws{how}."]

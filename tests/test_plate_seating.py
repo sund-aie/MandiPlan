@@ -17,6 +17,22 @@ from mandiplan.geometry.plate_bend import bend_to_path
 from mandiplan.plate_assets import asset_by_id, load_asset_mesh
 
 
+PLATE = "levelone-reconstruction-plate-2-7-3-straight-n-0-8h"
+
+
+def _marked(asset):
+    """The plate with a short code etched on the bridge between its third and
+    fourth holes. The library models only the etching it has seen (the plate
+    in hand carries its own); this tests the etching's path through the fit."""
+    from dataclasses import replace
+
+    c = np.asarray(asset.hole_centres_mm)
+    middle = 0.5 * (c[2] + c[3])
+    anchor = {"text": "TEST", "origin": [float(middle[0]), float(middle[1]), asset.thickness_mm / 2.0],
+              "along": [1.0, 0.0, 0.0], "outward": [0.0, 0.0, 1.0], "height_mm": 0.8, "max_length_mm": 3.0}
+    return replace(asset, marking=(anchor,))
+
+
 @pytest.fixture(scope="module")
 def seated(bone_surface, wide_arch_frames):
     """A plate drawn along the buccal cortex of the phantom, fitted and bent."""
@@ -27,7 +43,10 @@ def seated(bone_surface, wide_arch_frames):
     session.frames = wide_arch_frames
     session.surface = bone_surface
     session.projector = SurfaceProjector(bone_surface)
-    session.set_plate_asset("generic-recon-2.4-lp-8h")
+    marked = _marked(asset_by_id(PLATE))
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("mandiplan.ui.session.asset_by_id", lambda _id: marked)
+        session.set_plate_asset(PLATE)
     frames = wide_arch_frames
     for s_mm in np.linspace(frames.length_mm * 0.2, frames.length_mm * 0.8, 10):
         _, _, buccal = frames.frame_at(float(s_mm))
@@ -107,7 +126,7 @@ def test_bending_a_plate_that_is_already_rotated(seated):
     Rotate a flat plate so its face points along +x, then bend it onto a path
     whose bone normal is +y. Width must stay width and thickness thickness.
     """
-    asset = asset_by_id("generic-recon-2.4-lp-8h")
+    asset = asset_by_id(PLATE)
     mesh = load_asset_mesh(asset)
     # Face normal z -> x, width y -> z, length x -> y.
     rotation = np.array([[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
@@ -135,7 +154,7 @@ def test_bending_a_plate_that_is_already_rotated(seated):
 def test_the_etched_mark_is_in_the_outer_face_before_fitting():
     from mandiplan.render.marking import ETCH_DEPTH_MM, marking_in_plate_space
 
-    asset = asset_by_id("generic-recon-2.4-lp-8h")
+    asset = _marked(asset_by_id(PLATE))
     points, triangles = marking_in_plate_space(asset)
     assert len(points) and len(triangles)
     top = asset.thickness_mm / 2.0

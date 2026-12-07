@@ -24,6 +24,7 @@ from mandiplan.geometry.auto_plate import (
     place_chain,
     plate_turns,
     recommend_length,
+    route_position,
 )
 from mandiplan.geometry.spline import ArchCurve
 
@@ -438,3 +439,48 @@ def test_capping_leaves_a_line_that_turns_slowly_alone():
     arc = np.column_stack([60.0 * np.sin(s), 60.0 * (1.0 - np.cos(s)), np.zeros_like(s)])
     out = np.tile([0.0, 0.0, 1.0], (len(s), 1))
     np.testing.assert_allclose(capped_turning(arc, out, 2.0), arc)
+
+
+def test_a_dragged_plate_is_centred_where_it_was_left_and_stays_the_way_round_it_was(jaw, route):
+    frames, _ = jaw
+    middle = 0.4 * frames.length_mm
+    defect = (middle - 12.0, middle + 12.0)
+    first = place_chain(route, *_straight(10), defect)
+    # Dragged round to the chin, whatever the resection would have it.
+    chin = 0.5 * frames.length_mm
+    moved = place_chain(route, *_straight(10), defect, centre_at=chin, reverse=first.reversed)
+    assert moved.reversed == first.reversed and not moved.off_route
+    assert 0.5 * (moved.arcs_mm[0] + moved.arcs_mm[-1]) == pytest.approx(chin, abs=1.0)
+    np.testing.assert_allclose(np.linalg.norm(np.diff(moved.points, axis=0), axis=1), PITCH, atol=0.05)
+    # Turned end for end, it would lie there too, its holes in the other order.
+    other = place_chain(route, *_straight(10), defect, centre_at=chin, reverse=not first.reversed)
+    assert other.reversed != first.reversed
+    assert (other.arcs_mm[-1] - other.arcs_mm[0]) * (moved.arcs_mm[-1] - moved.arcs_mm[0]) < 0
+    # Dragged a millimetre on, it moves a millimetre, not a whole step.
+    nudged = place_chain(route, *_straight(10), defect, centre_at=chin + 1.0, reverse=first.reversed)
+    assert 0.5 * (nudged.arcs_mm[0] + nudged.arcs_mm[-1]) == pytest.approx(chin + 1.0, abs=0.5)
+
+
+def test_a_plate_dragged_past_the_end_of_the_jaw_stops_with_every_hole_on_it(jaw, route):
+    placed = place_chain(route, *_straight(10), None, centre_at=float(route.s[-1]) + 30.0)
+    assert not placed.off_route
+    assert max(placed.arcs_mm[0], placed.arcs_mm[-1]) == pytest.approx(float(route.s[-1]), abs=1.5)
+
+
+def test_where_the_operator_points_on_the_jaw_or_off_it():
+    from mandiplan.geometry.auto_plate import JawRoute
+
+    # Two runs of a jaw seen from the side, one behind the other: x along, y away from the eye.
+    s = np.arange(0.0, 60.0, 1.0)
+    near = np.column_stack([s, np.zeros(len(s)), np.zeros(len(s))])
+    far = np.column_stack([s[::-1], np.full(len(s), 40.0), np.zeros(len(s))])
+    points = np.vstack([near, far])
+    arcs = np.arange(len(points), dtype=float)
+    route = JawRoute(arcs, points, np.tile([0.0, -1.0, 0.0], (len(points), 1)), np.full(len(points), 20.0),
+                     np.ones(len(points), dtype=bool))
+    # On the jaw: the station nearest the point under the cursor.
+    assert route_position(route, point=[12.2, 0.5, 0.3]) == pytest.approx(12.0)
+    # Off the jaw, just below its border: the near run, which the eye sees first.
+    eye = np.array([20.0, -100.0, -4.0])
+    assert route_position(route, ray=(eye, [0.0, 1.0, 0.0])) == pytest.approx(20.0)
+    assert route_position(route) is None

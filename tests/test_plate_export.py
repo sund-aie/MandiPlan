@@ -96,17 +96,20 @@ def test_the_bend_csv_names_the_plate_and_its_status(planned, tmp_path):
     assert text.splitlines()[0] == f"# {DISCLAIMER}"
     assert ATTRIBUTION in text
     assert planned.plate_asset.id in text
-    assert "Generic parametric approximation" in text
+    assert planned.plate_asset.status_label in text
+    assert planned.plate_asset.notice in text
     assert "plate asset licence" in text
     assert "plate deformation" in text
     assert "plate-to-bone clearance" in text
 
 
-def test_a_generic_plate_says_so_in_every_export():
-    asset = asset_by_id("generic-recon-2.4-lp-12h")
+def test_a_modelled_plate_says_so_in_every_export():
+    asset = asset_by_id("levelone-reconstruction-plate-2-7-3-straight-n-0-12h")
     lines = "\n".join(asset_provenance_lines(asset))
-    assert "generic parametric approximation" in lines.lower()
-    assert "must not be read as a device selection" in lines
+    assert "Modelled from the manufacturer's published drawings" in lines
+    assert "check the plate you hold against it" in lines
+    measured = "\n".join(asset_provenance_lines(asset_by_id("synthes-angled-square-left-24h")))
+    assert "Measured from the plate in hand" in measured
 
 
 def test_an_export_with_no_plate_selected_says_so():

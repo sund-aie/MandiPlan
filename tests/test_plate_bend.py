@@ -20,7 +20,7 @@ from mandiplan.geometry.plate_bend import (
 from mandiplan.geometry.plate_fit import extend_targets
 from mandiplan.plate_assets import asset_by_id, load_asset_mesh
 
-ASSET_ID = "generic-recon-2.4-lp-12h"
+ASSET_ID = "levelone-reconstruction-plate-2-7-3-straight-n-0-12h"
 
 
 @pytest.fixture(scope="module")

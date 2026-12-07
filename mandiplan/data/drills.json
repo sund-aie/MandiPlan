@@ -1,0 +1,96 @@
+{
+  "note": "The core-hole drill for each screw, by plate system, as the makers list them. 'stated' is true where the maker pairs the screw and the drill in so many words; false where the pairing is read from the drills listed for that screw size. Read 2026-12-03 to 2026-12-06.",
+  "drills": [
+    {
+      "system": "DePuy Synthes",
+      "screw_mm": 2.0,
+      "drill_mm": 1.5,
+      "stated": true,
+      "sources": [
+        "https://p1.aprimocdn.net/jjamp/en/depuy-synthes/surgical-technique-guide/patient-specific-plate-for-mandible-j11954.pdf",
+        "https://accessgudid.nlm.nih.gov/devices/10887587011691"
+      ],
+      "note": "MatrixMANDIBLE: 1.5 mm threaded drill guide 03.503.043."
+    },
+    {
+      "system": "DePuy Synthes",
+      "screw_mm": 2.4,
+      "drill_mm": 1.8,
+      "stated": true,
+      "sources": [
+        "https://p1.aprimocdn.net/jjamp/en/depuy-synthes/surgical-technique-guide/patient-specific-plate-for-mandible-j11954.pdf",
+        "https://accessgudid.nlm.nih.gov/devices/10887587011707"
+      ],
+      "note": "MatrixMANDIBLE: 1.8 mm threaded drill guide 03.503.044."
+    },
+    {
+      "system": "DePuy Synthes",
+      "screw_mm": 2.9,
+      "drill_mm": 2.4,
+      "stated": true,
+      "sources": [
+        "https://p1.aprimocdn.net/jjamp/en/depuy-synthes/surgical-technique-guide/patient-specific-plate-for-mandible-j11954.pdf",
+        "https://accessgudid.nlm.nih.gov/devices/10887587011721"
+      ],
+      "note": "MatrixMANDIBLE: 2.4 mm threaded drill guide 03.503.046."
+    },
+    {
+      "system": "KLS Martin LevelOne",
+      "screw_mm": 2.0,
+      "drill_mm": 1.5,
+      "stated": true,
+      "sources": ["https://www.klsmartin.com/mediathek/90-299-02-05_Mandible_ReconGuide.pdf"],
+      "note": "\"Drill bits for screws 2.0 mm\": 1.5 mm, with stops of 5 to 21 mm (90-299-02-05, p. 45)."
+    },
+    {
+      "system": "KLS Martin LevelOne",
+      "screw_mm": 2.3,
+      "drill_mm": 1.9,
+      "stated": false,
+      "sources": [
+        "https://cmf.klsmartin.com/mediathek/90-444-02-04_LevelOne_Fixation_Osteosynthese_2-3_Fracture_and_Reconstruction.pdf"
+      ],
+      "note": "1.9 mm is the only twist drill the LevelOne 2.3 brochure lists (pp. 18-19)."
+    },
+    {
+      "system": "KLS Martin LevelOne",
+      "screw_mm": 2.7,
+      "drill_mm": 2.2,
+      "stated": false,
+      "sources": [
+        "https://www.klsmartin.com/mediathek/90-442-02-04_LevelOne_Fixation_Osteosynthesis_2_0-2_7_Fracture_and_Reconstruction_Threadlock_TS.pdf"
+      ],
+      "note": "2.2 mm is the only drill listed under \"Twist drills 2.7 mm\" (90-442-02-04, pp. 43, 47)."
+    },
+    {
+      "system": "Medartis MODUS 2",
+      "screw_mm": 2.0,
+      "drill_mm": 1.5,
+      "stated": true,
+      "sources": [
+        "https://medartis.com/fileadmin/MDD_Archiv/EN/MANDIBLE2_01010001_v1_Mandible2_Surgical_Technique_Step_by_Step.pdf"
+      ],
+      "note": "\"Drills for screws 2.0 (drill 1.5)\" (pp. 22-23). Blue."
+    },
+    {
+      "system": "Medartis MODUS 2",
+      "screw_mm": 2.3,
+      "drill_mm": 1.9,
+      "stated": true,
+      "sources": [
+        "https://medartis.com/fileadmin/MDD_Archiv/EN/MANDIBLE2_01010001_v1_Mandible2_Surgical_Technique_Step_by_Step.pdf"
+      ],
+      "note": "pp. 22-23. Brown."
+    },
+    {
+      "system": "Medartis MODUS 2",
+      "screw_mm": 2.5,
+      "drill_mm": 2.0,
+      "stated": true,
+      "sources": [
+        "https://medartis.com/fileadmin/MDD_Archiv/EN/MANDIBLE2_01010001_v1_Mandible2_Surgical_Technique_Step_by_Step.pdf"
+      ],
+      "note": "pp. 22-23. Purple. Medartis: \"For bridging of bone defects, 2.5 TriLock screws have to be used\"."
+    }
+  ]
+}

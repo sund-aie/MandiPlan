@@ -924,15 +924,16 @@ class MainWindow(QMainWindow):
             return
         self.set_busy(True)
         try:
-            stl, table = write_fibula_guide(path, graft)
+            stls, table = write_fibula_guide(path, graft)
         except (ValueError, OSError) as error:
             self.show_message(f"Could not export the fibula guide: {error}")
             return
         finally:
             self.set_busy(False)
         self.session.note_export("fibula guide")
-        verdict = "checked in use" if graft.guide_check is not None and graft.guide_check.ok else "with a fault the check found"
-        self.show_message(f"Fibula guide ({verdict}) written to {stl}; the cuts in {table.name}")
+        verdict = "checked in use" if graft.guide_ok else "with a fault the check found"
+        names = " and ".join(str(stl) for stl in stls)
+        self.show_message(f"Fibula guide ({verdict}) written to {names}; the cuts in {table.name}")
 
     def export_fibula_pieces(self) -> None:
         graft = self.session.fibula
@@ -1024,7 +1025,7 @@ class MainWindow(QMainWindow):
     def export_print_kit(self) -> None:
         """Export printable jaw pieces in a new folder, preserving the work site."""
         from ..printing import export_print_kit
-        from .print_setup import PrintSetupDialog, protection_points, working_boundary
+        from .print_setup import PrintSetupDialog, plate_points, protection_points, working_boundary
 
         session = self.session
         session.ensure_mandible()
@@ -1043,12 +1044,17 @@ class MainWindow(QMainWindow):
         self.set_busy(True)
         try:
             protected = protection_points(session)
-            side, boundary = working_boundary(session, surface, setup.side.currentData(), protected)
+            keep = setup.keep.currentData()
+            plane = session.symmetry_plane
+            boundary = float(plane.point[0]) if plane is not None else None
+            if keep in ("left", "right"):
+                _, boundary = working_boundary(session, surface, keep, protected)
             files = export_print_kit(
                 folder, surface, tuple(s.value() for s in setup.dims),
-                working_side=side, cut_points=protected, midline_x=boundary,
-                printer_name=setup.printer.currentText(), supports=setup.supports.isChecked(),
-                clearance_mm=setup.clearance.value(), frames=getattr(session, "frames", None),
+                keep_whole=keep, cut_points=protected, plate_points=plate_points(session), midline_x=boundary,
+                printer_name=setup.printer.currentText(), clearance_mm=setup.clearance.value(),
+                frames=getattr(session, "frames", None), split_for=setup.split.currentData(),
+                fill=setup.fill.currentData(),
             )
         except (ValueError, OSError, RuntimeError) as error:
             self.show_message(str(error))

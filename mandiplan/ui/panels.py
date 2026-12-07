@@ -744,8 +744,14 @@ class PlatePanel(QWidget):
         self.brand_box = QComboBox()
         for brand in plate_brands():
             self.brand_box.addItem(brand, brand)
+        # Open on the plate the session starts with.
+        start = session.plate_asset
+        if start is not None:
+            self.brand_box.setCurrentIndex(max(self.brand_box.findData(start.brand), 0))
         self.family_box = QComboBox()
         self._fill_families()
+        if start is not None:
+            self.family_box.setCurrentIndex(max(self.family_box.findData(start.family), 0))
         self.model_box = QComboBox()
         self.retained = QSpinBox()
         self.retained.setMinimum(2)
@@ -977,7 +983,7 @@ class PlatePanel(QWidget):
         self.undo_point.clicked.connect(session.remove_last_plate_point)
         self.clear_path.clicked.connect(session.clear_plate_path)
         self.use_length.clicked.connect(session.use_fitting_length)
-        self.place_button.clicked.connect(lambda: session.place_plate_automatically())
+        self.place_button.clicked.connect(lambda: session.place_plate_automatically(forget_drag=True))
         self.guide_toggle.toggled.connect(self._on_guide_toggle)
         self.guide_back.clicked.connect(lambda: session.set_guide_step(session.guide_step - 1))
         self.guide_next.clicked.connect(lambda: session.set_guide_step(session.guide_step + 1))
@@ -1047,6 +1053,7 @@ class PlatePanel(QWidget):
         asset = self.session.plate_asset
         if asset is None:
             return
+        refill = False
         if self.brand_box.currentData() != asset.brand:
             index = self.brand_box.findData(asset.brand)
             if index >= 0:
@@ -1054,7 +1061,9 @@ class PlatePanel(QWidget):
                 self.brand_box.setCurrentIndex(index)
                 self.brand_box.blockSignals(False)
                 self._fill_families()
-        if self.family_box.currentData() != asset.family:
+                # The lengths listed are still the old brand's, whichever family shows.
+                refill = True
+        if refill or self.family_box.currentData() != asset.family:
             index = self.family_box.findData(asset.family)
             if index >= 0:
                 self.family_box.blockSignals(True)
@@ -1340,13 +1349,13 @@ class ExportPanel(QWidget):
 
     #: (key, button text, what it is for)
     ITEMS = (
-        ("print-kit", "Prepare mandible print kit", "Choose your printer: parts that fit it, sparing the working side, joined by plug and socket, on rods and a raft ready to print."),
+        ("print-kit", "Prepare mandible print kit", "Choose your printer and what the main part keeps whole: the jaw is cut into parts that fit it and print quickest, each lying as low as it goes, joined by plug and socket; solid, honeycomb or hollow. No supports: your printer's software adds its own."),
         ("mandible", "Mandible (STL)", "The patient's mandible on its own, separated from the skull."),
         ("jaw", "Reconstructed jaw (STL)", "The mandible as rebuilt, to print as a model."),
         ("segment", "Mirrored segment only (STL)", "Just the part that fills the defect."),
         ("fragment", "Resected segment (STL)", "The bone the cuts remove."),
         ("plate", "Bent plate (STL)", "The plate as planned, to print and bend against."),
-        ("guide", "Bending guide (STL + table)", "One small printed key per bend, made for this plate as cut and your bender. For a bend out of the plate's plane the key sits up in the bender's arch, its pins in the two holes, and the plate stops when it lies flat on it; for one in the plate's plane, a tray to check it on. Each key's press is checked step by step. Ready to print on rods and a raft."),
+        ("guide", "Bending guide (STL + table)", "One small printed key per bend, made for this plate as cut and your bender. For a bend out of the plate's plane the key sits up in the bender's arch, its pins in the two holes, and the plate stops when it lies flat on it; for one in the plate's plane, a tray to check it on. Each key's press is checked step by step, and each pressed key solved for its stress in your resin. Every key lies on its flat side, ready to print; your printer's software adds supports if you want them."),
         ("bends", "Bend table (CSV)", "Angle at every screw hole."),
         ("steps", "Bench steps (CSV)", "The bending steps for the chosen kit, in order."),
         ("resection", "Resection summary (CSV)", "Cut positions, angles and margins."),
@@ -1404,6 +1413,7 @@ class ExportPanel(QWidget):
                     spin.valueChanged.connect(lambda value, name=attr: session.set_guide_setting(name, value))
                     form.addRow(title, spin)
                 layout.addWidget(_Section("Fit of the keys", options))
+                layout.addWidget(_Section("Strength of the keys", self._strength_options(session)))
                 measured = QWidget()
                 head_form = QFormLayout(measured)
                 head_form.addRow(
@@ -1436,6 +1446,65 @@ class ExportPanel(QWidget):
         ):
             signal.connect(self.refresh)
         self.refresh()
+
+    def _strength_options(self, session) -> QWidget:
+        """The resin the keys are printed in and how they are sterilised: what each key's
+        stress, solved for at a hard squeeze, is held against."""
+        from ..resins import STERILISATIONS, resins
+
+        box = QWidget()
+        form = QFormLayout(box)
+        form.addRow(
+            _hint(
+                "Each key is solved for its stress at a hard squeeze (3 kN on the post) and must keep three "
+                "times that in hand, and not crack below 5 kN, two hands on the handles."
+            )
+        )
+        self.resin_box = QComboBox()
+        for resin in resins():
+            self.resin_box.addItem(resin.name, resin.id)
+            self.resin_box.setItemData(
+                self.resin_box.count() - 1, f"{resin.note}\n\n" + "\n".join(resin.sources), Qt.ItemDataRole.ToolTipRole
+            )
+        self.resin_box.addItem("A resin I have tested…", "custom")
+        self.resin_box.setCurrentIndex(max(self.resin_box.findData(session.guide_resin_id), 0))
+        self.resin_box.currentIndexChanged.connect(
+            lambda _i: (session.set_guide_choice("guide_resin_id", self.resin_box.currentData()), self._sync_strength())
+        )
+        form.addRow("Resin", self.resin_box)
+        self.tested = QDoubleSpinBox()
+        self.tested.setRange(1.0, 400.0)
+        self.tested.setDecimals(0)
+        self.tested.setSuffix(" MPa")
+        self.tested.setKeyboardTracking(False)
+        self.tested.setToolTip(
+            "Bending strength of bars printed and cured on your printer, broken after the sterilisation chosen."
+        )
+        self.tested.setValue(session.guide_resin_tested_mpa)
+        self.tested.valueChanged.connect(lambda value: session.set_guide_setting("guide_resin_tested_mpa", value))
+        form.addRow("Its tested strength", self.tested)
+        self.sterilisation_box = QComboBox()
+        for key, label in STERILISATIONS.items():
+            self.sterilisation_box.addItem(label, key)
+        self.sterilisation_box.setCurrentIndex(max(self.sterilisation_box.findData(session.guide_sterilisation), 0))
+        self.sterilisation_box.currentIndexChanged.connect(
+            lambda _i: (session.set_guide_choice("guide_sterilisation", self.sterilisation_box.currentData()),
+                        self._sync_strength())
+        )
+        form.addRow("Sterilised by", self.sterilisation_box)
+        self.strength_note = _hint("")
+        form.addRow(self.strength_note)
+        self._sync_strength()
+        return box
+
+    def _sync_strength(self) -> None:
+        session = self.session
+        self.tested.setEnabled(session.guide_resin_id == "custom")
+        resin = session.guide_resin()
+        line = f"Trusted with {resin.strength_basis(session.guide_sterilisation)}."
+        if not resin.medical:
+            line += " Not cleared for medical use: bench trials only."
+        self.strength_note.setText(line)
 
     def refresh(self) -> None:
         session = self.session

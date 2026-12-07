@@ -24,6 +24,10 @@ of the resection, on how little bending in the plane of the plate it asks for
 (which is what finds the angle of the jaw for a preformed angle plate, and the
 right side for a left or right one), and on keeping every hole on the jaw.
 
+**Dragged.** The operator can take the plate and drag it along the jaw: it is then
+centred where it was left, on the same route, the same way round, and stays there
+when the cuts or the jaw change, until it is placed automatically again.
+
 **The screws.** Next to a cut, a screw needs bone round it: holes too close to
 the cut, over the gap, off the bone or facing it badly get none. Of the rest,
 the nearest few on each side of the resection are the ones recommended.
@@ -100,6 +104,11 @@ PREFORM_MISMATCH_DEG = 25.0
 MIN_BONE_HEIGHT_SHARE = 0.9
 #: With no resection, the length recommended is at least this, mm.
 DEFAULT_LENGTH_MM = 60.0
+#: Dragging off the jaw: of the route's stations about this near the line of sight,
+#: those of the run nearest the eye (as deep as the first, give or take a jaw's
+#: thickness) are meant, and of them the nearest the line, mm.
+RAY_SLACK_MM = 3.0
+RAY_DEPTH_MM = 12.0
 #: A plate turning more than this in its own plane has a preformed shape, degrees.
 PREFORM_MIN_DEG = 8.0
 #: How far along the route, and how, a preformed plate is tried from the neck, mm.
@@ -359,81 +368,142 @@ def place_chain(
     own_turns: np.ndarray,
     defect: tuple[float, float] | None = None,
     min_holes: int = MIN_SCREWS_PER_SIDE,
+    centre_at: float | None = None,
+    reverse: bool | None = None,
 ) -> Placement | None:
     """The best place on ``route`` for a plate with these holes.
 
     ``defect`` is the arc span of the resection on the same curve as
     ``route.s``. A plate's hole order is kept: walking backwards along the route
     is the plate turned end for end, with its face still outward.
+
+    ``centre_at``, an arc position on the same curve, is where the operator dragged
+    the plate's middle to: it is centred there, or as near as it can be with every hole
+    on the route, and ``reverse``, if given, keeps it the way round it was.
     """
     spacings = np.asarray(spacings, dtype=float).ravel()
-    length = float(spacings.sum())
     samples = len(route.s)
-    middle = 0.5 * (samples - 1)
-    if defect is not None:
-        wanted = np.interp(0.5 * (defect[0] + defect[1]), route.s, np.arange(samples))
+    if samples < 2:
+        return None
+    index = np.arange(samples)
+    if centre_at is not None:
+        wanted = float(np.interp(float(centre_at), route.s, index))
+    elif defect is not None:
+        wanted = float(np.interp(0.5 * (defect[0] + defect[1]), route.s, index))
     else:
-        wanted = middle
+        wanted = 0.5 * (samples - 1)
+    length = float(spacings.sum())
     best = None
-    for reverse in (False, True):
-        points = route.points[::-1] if reverse else route.points
-        faces = route.outward[::-1] if reverse else route.outward
-        arcs = route.s[::-1] if reverse else route.s
-        centre_wanted = samples - 1 - wanted if reverse else wanted
-        # Slide through everywhere the plate lies wholly on the route, or, when
-        # it is longer than the jaw, centred.
+    for way in (False, True) if reverse is None else (bool(reverse),):
+        points = route.points[::-1] if way else route.points
+        centre_wanted = samples - 1 - wanted if way else wanted
         along = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(points, axis=0), axis=1))])
         room = float(along[-1]) - length
-        last_start = float(np.interp(room, along, np.arange(samples))) if room > 0 else 0.0
-        starts = np.arange(0.0, last_start + 1e-9, 2.0) if room > 0 else np.array([0.5 * room])
+        if room <= 0:
+            # Longer than the jaw: centred, its ends running straight on past the route's.
+            starts = [0.5 * room]
+        elif centre_at is not None:
+            starts = [_start_centred(points, spacings, centre_wanted, room)]
+        else:
+            # Slide through everywhere the plate lies wholly on the route.
+            last_start = float(np.interp(room, along, index))
+            starts = np.arange(0.0, last_start + 1e-9, 2.0)
         for start in starts:
-            if room > 0:
-                positions = _walk_chain(points, float(start), spacings, ROUTE_STEP_MM)
-            else:
-                # Longer than the jaw: centred, its ends running straight on past the route's.
-                wanted_along = np.concatenate([[0.0], np.cumsum(spacings)]) + float(start)
-                positions = np.interp(wanted_along, along, np.arange(samples))
-                positions[wanted_along < 0.0] = wanted_along[wanted_along < 0.0] / ROUTE_STEP_MM
-                beyond = wanted_along > along[-1]
-                positions[beyond] = samples - 1 + (wanted_along[beyond] - along[-1]) / ROUTE_STEP_MM
-            index = np.arange(samples)
-            hole_points = np.column_stack([np.interp(positions, index, points[:, c]) for c in range(3)])
-            before_route, after_route = positions < 0.0, positions > samples - 1
-            step_back = (points[0] - points[1]) / max(float(np.linalg.norm(points[0] - points[1])), 1e-9)
-            step_on = (points[-1] - points[-2]) / max(float(np.linalg.norm(points[-1] - points[-2])), 1e-9)
-            hole_points[before_route] += -positions[before_route, None] * ROUTE_STEP_MM * step_back
-            hole_points[after_route] += (positions[after_route, None] - (samples - 1)) * ROUTE_STEP_MM * step_on
-            hole_faces = np.column_stack([np.interp(positions, index, faces[:, c]) for c in range(3)])
-            hole_faces = hole_faces / np.maximum(np.linalg.norm(hole_faces, axis=1, keepdims=True), 1e-9)
-            hole_arcs = np.interp(positions, index, arcs)
-            off = int(np.count_nonzero((positions < 0.0) | (positions > samples - 1)))
-            turns = _signed_turns(hole_points, hole_faces)
-            excess = np.abs(turns - own_turns[: len(turns)]) if len(turns) == len(own_turns) else np.abs(turns)
-            worst = float(excess.max()) if len(excess) else 0.0
-            cost = float((np.maximum(excess - TURN_FORGIVEN_DEG, 0.0) ** 2).sum())
-            cost += 500.0 * off
-            before, after = 0, 0
-            if defect is not None:
-                before = int(np.count_nonzero(hole_arcs < defect[0] - MIN_CUT_MARGIN_MM))
-                after = int(np.count_nonzero(hole_arcs > defect[1] + MIN_CUT_MARGIN_MM))
-                short = max(min_holes - before, 0) + max(min_holes - after, 0)
-                cost += 2000.0 * short + 8.0 * float(before - after) ** 2
-            centre = 0.5 * (positions[0] + positions[-1])
-            cost += OFF_CENTRE_WEIGHT * float(centre - centre_wanted) ** 2
-            if best is None or cost < best.score:
-                best = Placement(
-                    positions=positions,
-                    arcs_mm=hole_arcs,
-                    points=hole_points,
-                    outward=hole_faces,
-                    reversed=reverse,
-                    holes_before=before,
-                    holes_after=after,
-                    turn_needed_deg=worst,
-                    off_route=off,
-                    score=cost,
-                )
+            placed = _chain_at(route, way, float(start), spacings, own_turns, defect, min_holes, centre_wanted)
+            if best is None or placed.score < best.score:
+                best = placed
     return best
+
+
+def route_position(route: JawRoute, point=None, ray=None) -> float | None:
+    """The arc position on ``route`` that the operator points at, dragging the plate:
+    of the station nearest ``point``, the jaw under the cursor; or, when the cursor is
+    off the jaw, of the station nearest the line of sight ``ray`` = ``(eye, direction)``,
+    the nearest the eye of those about as near it. None if there is nothing to go on."""
+    if len(route.s) == 0:
+        return None
+    if point is not None:
+        point = np.asarray(point, dtype=float)
+        return float(route.s[int(np.argmin(np.linalg.norm(route.points - point, axis=1)))])
+    if ray is None:
+        return None
+    eye, direction = (np.asarray(v, dtype=float) for v in ray)
+    direction = direction / max(float(np.linalg.norm(direction)), 1e-12)
+    rel = route.points - eye
+    depth = rel @ direction
+    off = np.linalg.norm(rel - depth[:, None] * direction, axis=1)
+    near = np.flatnonzero(off <= float(off.min()) + RAY_SLACK_MM)
+    front = near[depth[near] <= float(depth[near].min()) + RAY_DEPTH_MM]
+    return float(route.s[front[int(np.argmin(off[front]))]])
+
+
+def _start_centred(points: np.ndarray, spacings: np.ndarray, centre: float, room: float) -> float:
+    """The route sample a chain of holes starts at, for its middle to be at sample
+    ``centre``, or as near as it can be with the chain on the route."""
+    along = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(points, axis=0), axis=1))])
+    last_start = float(np.interp(room, along, np.arange(len(points))))
+    start = float(np.clip(centre - 0.5 * float(spacings.sum()) / ROUTE_STEP_MM, 0.0, last_start))
+    for _ in range(6):
+        positions = _walk_chain(points, start, spacings, ROUTE_STEP_MM)
+        moved = float(np.clip(start + centre - 0.5 * (positions[0] + positions[-1]), 0.0, last_start))
+        if abs(moved - start) < 0.02:
+            break
+        start = moved
+    return start
+
+
+def _chain_at(route, way: bool, start: float, spacings, own_turns, defect, min_holes, centre_wanted) -> Placement:
+    """The plate's holes walked along the route from sample ``start``, ``way`` round,
+    and what that position costs."""
+    samples = len(route.s)
+    points = route.points[::-1] if way else route.points
+    faces = route.outward[::-1] if way else route.outward
+    arcs = route.s[::-1] if way else route.s
+    along = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(points, axis=0), axis=1))])
+    if float(along[-1]) - float(spacings.sum()) > 0:
+        positions = _walk_chain(points, start, spacings, ROUTE_STEP_MM)
+    else:
+        wanted_along = np.concatenate([[0.0], np.cumsum(spacings)]) + start
+        positions = np.interp(wanted_along, along, np.arange(samples))
+        positions[wanted_along < 0.0] = wanted_along[wanted_along < 0.0] / ROUTE_STEP_MM
+        beyond = wanted_along > along[-1]
+        positions[beyond] = samples - 1 + (wanted_along[beyond] - along[-1]) / ROUTE_STEP_MM
+    index = np.arange(samples)
+    hole_points = np.column_stack([np.interp(positions, index, points[:, c]) for c in range(3)])
+    before_route, after_route = positions < 0.0, positions > samples - 1
+    step_back = (points[0] - points[1]) / max(float(np.linalg.norm(points[0] - points[1])), 1e-9)
+    step_on = (points[-1] - points[-2]) / max(float(np.linalg.norm(points[-1] - points[-2])), 1e-9)
+    hole_points[before_route] += -positions[before_route, None] * ROUTE_STEP_MM * step_back
+    hole_points[after_route] += (positions[after_route, None] - (samples - 1)) * ROUTE_STEP_MM * step_on
+    hole_faces = np.column_stack([np.interp(positions, index, faces[:, c]) for c in range(3)])
+    hole_faces = hole_faces / np.maximum(np.linalg.norm(hole_faces, axis=1, keepdims=True), 1e-9)
+    hole_arcs = np.interp(positions, index, arcs)
+    off = int(np.count_nonzero((positions < 0.0) | (positions > samples - 1)))
+    turns = _signed_turns(hole_points, hole_faces)
+    excess = np.abs(turns - own_turns[: len(turns)]) if len(turns) == len(own_turns) else np.abs(turns)
+    worst = float(excess.max()) if len(excess) else 0.0
+    cost = float((np.maximum(excess - TURN_FORGIVEN_DEG, 0.0) ** 2).sum())
+    cost += 500.0 * off
+    before, after = 0, 0
+    if defect is not None:
+        before = int(np.count_nonzero(hole_arcs < defect[0] - MIN_CUT_MARGIN_MM))
+        after = int(np.count_nonzero(hole_arcs > defect[1] + MIN_CUT_MARGIN_MM))
+        short = max(min_holes - before, 0) + max(min_holes - after, 0)
+        cost += 2000.0 * short + 8.0 * float(before - after) ** 2
+    centre = 0.5 * (positions[0] + positions[-1])
+    cost += OFF_CENTRE_WEIGHT * float(centre - centre_wanted) ** 2
+    return Placement(
+        positions=positions,
+        arcs_mm=hole_arcs,
+        points=hole_points,
+        outward=hole_faces,
+        reversed=way,
+        holes_before=before,
+        holes_after=after,
+        turn_needed_deg=worst,
+        off_route=off,
+        score=cost,
+    )
 
 
 def _is_preformed(own_turns: np.ndarray) -> bool:

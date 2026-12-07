@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import numpy as np
 from PyQt6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
+    QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
     QFormLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget,
 )
 
@@ -117,8 +117,9 @@ class KeysPrinterDialog(QDialog):
         self.choice = PrinterChoice(session, form)
         layout.addLayout(form)
         note = QLabel(
-            "The keys are laid out on this printer's bed, each on its side, on rods and a raft, "
-            "ready to print. A fit test comes with them: print it first."
+            "The keys are laid out on this printer's bed, each lying on its flat side on the build plate, with "
+            "no supports: your printer's software adds its own if you want them. A fit test comes with them: "
+            "print it first."
         )
         note.setWordWrap(True)
         layout.addWidget(note)
@@ -131,6 +132,8 @@ class KeysPrinterDialog(QDialog):
 
 class PrintSetupDialog(QDialog):
     def __init__(self, session, parent=None):
+        from ..printing import FILLS, KEEP_WHOLE
+
         super().__init__(parent)
         self.setWindowTitle("Prepare mandible for printing")
         layout = QVBoxLayout(self)
@@ -142,22 +145,40 @@ class PrintSetupDialog(QDialog):
         form.addRow("Model", self.model)
         self.choice = PrinterChoice(session, form)
         self.printer, self.dims = self.choice.printer, self.choice.dims
-        self.side = QComboBox()
-        for label, key in [("From planned resection", "auto"),
-                           ("Patient left", "left"), ("Patient right", "right")]:
-            self.side.addItem(label, key)
-        form.addRow("Protect working side", self.side)
+        self.keep = QComboBox()
+        planned = bool(session.planes) or bool(plate_points(session).size)
+        for key, label in KEEP_WHOLE.items():
+            self.keep.addItem(label, key)
+        self.keep.setCurrentIndex(self.keep.findData("auto" if planned else "front"))
+        self.keep.setToolTip(
+            "The main part: what stays whole in one part, with no cut near it. What is planned is the "
+            "resection and the plate, or the bone either side of the resection if no plate is placed yet."
+        )
+        form.addRow("Keep whole in one part", self.keep)
+        self.split = QComboBox()
+        self.split.addItem("The quickest print", "time")
+        self.split.addItem("The fewest parts", "parts")
+        self.split.setToolTip(
+            "A resin print takes as long as its tallest part is high. Quickest cuts the jaw into as many parts "
+            "as it takes for each to lie low; fewest makes each part as big as the printer holds."
+        )
+        form.addRow("Split for", self.split)
+        self.fill = QComboBox()
+        for key, label in FILLS.items():
+            self.fill.addItem(label, key)
+        self.fill.setToolTip(
+            "Solid is the strongest. Honeycomb and hollow use less resin, keep a wall all round and the joints "
+            "solid, and get drain holes on the underside for the resin to run out."
+        )
+        form.addRow("Inside", self.fill)
         self.clearance = _mm(0.05, 0.5, 0.15)
         self.clearance.setSingleStep(0.05)
         self.clearance.setToolTip("The gap all round a plug in its socket. The fit test shows which suits your printer.")
         form.addRow("Joint clearance", self.clearance)
-        self.supports = QCheckBox("Add support rods and a raft: ready to print")
-        self.supports.setChecked(True)
-        form.addRow("", self.supports)
         layout.addLayout(form)
         note = QLabel("Parts stay at actual size. They join on a flat face, the jaw's own section carried on as a "
-                      "long plug into a socket. The resected section stays whole in one part, laid with its outer "
-                      "face up and no rod on that face. If no cut is planned, choose a side before a split is needed.")
+                      "long plug into a socket. Each part is laid as low as it goes, with no supports: your "
+                      "printer's software adds them. The main part is laid with its outer face up.")
         note.setWordWrap(True)
         layout.addWidget(note)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
@@ -165,3 +186,12 @@ class PrintSetupDialog(QDialog):
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+
+
+def plate_points(session) -> np.ndarray:
+    """The placed plate's holes, world mm: (N, 3), none if no plate is placed."""
+    placed = getattr(session, "bent_plate", None) or getattr(session, "fitted_plate", None)
+    centres = getattr(placed, "hole_centres", None)
+    if centres is not None and len(centres):
+        return np.asarray(centres, dtype=float).reshape(-1, 3)
+    return np.asarray(getattr(session, "plate_points", []) or [], dtype=float).reshape(-1, 3)

@@ -160,6 +160,19 @@ class View3D(QWidget):
         self.interactor.AddObserver("LeftButtonPressEvent", self._on_left_press, 1.0)
         self.interactor.left_released = self._on_left_release
 
+        # The plate can be taken hold of and dragged along the jaw: a press on it that
+        # then moves drags it, where it would have turned the view. An observer on a
+        # style replaces its own handler, so everything else is handed back to it.
+        self._plate_grab: tuple[int, int] | None = None
+        self._plate_dragged = False
+        self._plate_picker = vtk.vtkCellPicker()
+        self._plate_picker.SetTolerance(0.002)
+        self._plate_picker.PickFromListOn()
+        self._plate_picker.AddPickList(self.plate_actor)
+        self.camera_style.AddObserver("LeftButtonPressEvent", self._style_left_press)
+        self.camera_style.AddObserver("MouseMoveEvent", self._style_mouse_move)
+        self.camera_style.AddObserver("LeftButtonReleaseEvent", self._style_left_release)
+
         # Refining the jaw needs the left button for the brush. A style of its
         # own takes left press/drag/release (an observer on a style replaces
         # its default handler) and hands rotation to the right button.
@@ -1106,6 +1119,68 @@ class View3D(QWidget):
         if max(abs(x - start[0]), abs(y - start[1])) > self.CLICK_TOLERANCE_PX:
             return
         self._on_left_button(start)
+
+    # -- dragging the plate ------------------------------------------------
+
+    def _plate_held_at(self, x: int, y: int) -> bool:
+        """Whether a press here takes hold of the plate: on a plate the plan placed, while
+        the view is for looking or for the plate's path, and not while bends are rehearsed."""
+        if self.mode not in (Mode.NAVIGATE, Mode.PLATE) or not self.session.can_drag_plate:
+            return False
+        if not self.plate_actor.GetVisibility() or self.guide_plate_actor.GetVisibility():
+            return False
+        if not self._plate_picker.Pick(x, y, 0, self.renderer):
+            return False
+        return self._plate_picker.GetActor() is self.plate_actor
+
+    def _pointed_at(self, x: int, y: int):
+        """What the cursor points at: ``(point, None)`` over something drawn, else
+        ``(None, ray)``, the line of sight through it from the eye."""
+        if self.renderer.GetZ(x, y) < 0.999999:
+            self._depth_picker.Pick(x, y, 0, self.renderer)
+            return np.array(self._depth_picker.GetPickPosition(), dtype=float), None
+        ends = []
+        for depth in (0.0, 1.0):
+            self.renderer.SetDisplayPoint(float(x), float(y), depth)
+            self.renderer.DisplayToWorld()
+            world = np.array(self.renderer.GetWorldPoint(), dtype=float)
+            ends.append(world[:3] / (world[3] if abs(world[3]) > 1e-12 else 1.0))
+        return None, (ends[0], ends[1] - ends[0])
+
+    def _style_left_press(self, style, event) -> None:
+        x, y = self.interactor.GetEventPosition()
+        if self._plate_held_at(x, y):
+            self._plate_grab = (x, y)
+            return
+        style.OnLeftButtonDown()
+
+    def _style_mouse_move(self, style, event) -> None:
+        if self._plate_grab is None:
+            style.OnMouseMove()
+            return
+        x, y = self.interactor.GetEventPosition()
+        if not self._plate_dragged:
+            # Held, not yet moved: still a click, which the release handles.
+            if max(abs(x - self._plate_grab[0]), abs(y - self._plate_grab[1])) <= self.CLICK_TOLERANCE_PX:
+                return
+            if not self.session.begin_plate_drag():
+                # Nothing to drag after all: the press turns the view, as any other.
+                self._plate_grab = None
+                style.OnLeftButtonDown()
+                return
+            self._plate_dragged = True
+            self._press_at = None  # a drag, not a click
+        point, ray = self._pointed_at(x, y)
+        self.session.drag_plate_to(point, ray)
+
+    def _style_left_release(self, style, event) -> None:
+        if self._plate_grab is None:
+            style.OnLeftButtonUp()
+            return
+        self._plate_grab = None
+        if self._plate_dragged:
+            self._plate_dragged = False
+            self.session.end_plate_drag()
 
     def _on_left_button(self, position) -> None:
         if self.mode in (Mode.NAVIGATE, Mode.SCULPT):

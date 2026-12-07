@@ -27,6 +27,19 @@ closes.
 Screw holes for 2.0 mm monocortical screws hold it, in each piece clear of the
 towers; the pieces' numbers are raised on it, and a P marks its proximal end.
 
+The plate's own screw holes can be drilled through it before any cut, from
+sleeves coaxial with the holes of the bent plate (``plate_drills``): the plate
+then goes onto the shaped graft by holes already made where the plan put them.
+
+Three kinds. An "in_situ" guide makes every cut in the leg. A "harvest" guide
+makes only the graft's two end cuts, and drills the plate's holes; the graft is
+then lifted out on its pedicle and laid in the "cage", the same shell with room
+for the muscle cuff (``CAGE_GAP_MM``), deeper towers (``CAGE_TOWER_MM``: Kwan's
+15 mm of guide held a blade to about 1 degree) and pins, drill bits or k-wires
+of the drill's size, through sleeves into those holes, two to a piece. The
+joints' wedges are cut on the table, beside the leg if the pedicle is not yet
+divided.
+
 Everything here is in the leg's own millimetres. No Qt or VTK: the guide is a
 signed field (negative inside), contoured in ``render/fibula_guide_mesh.py``.
 """
@@ -69,6 +82,29 @@ TWO_SCREWS_MM = 16.0
 SCREW_DEPTH_MM = 8.0
 #: Bone of its own piece kept round a screw's path, mm.
 SCREW_BONE_MM = 2.0
+#: Room each side of the blade in a slot, mm: a slot is its blade and twice this.
+SLOT_PLAY_MM = 0.2
+#: Drill sleeves for the plate's screw holes: the wall round the bore, how far a
+#: sleeve stands out from the shell to hold the drill straight, the bore's play
+#: round the drill, mm.
+SLEEVE_WALL_MM = 1.6
+SLEEVE_MM = 5.0
+DRILL_PLAY_MM = 0.1
+#: The cage: room for the muscle cuff left on the graft, its towers' height, mm,
+#: and the pins in the plate's drilled holes a piece is held by, at the least.
+CAGE_GAP_MM = 1.0
+CAGE_TOWER_MM = 12.0
+CAGE_PINS = 2
+#: Where a joint's two cuts close in on each other above the bone, the walls of
+#: its window stop while it is still this much wider than a slot, mm.
+WINDOW_OPEN_MM = 0.5
+#: Bone of its own piece kept round a drill's whole path through the bone, mm.
+DRILL_BONE_MM = 1.5
+#: A drill leaning further than this from the guide's face is not guided there:
+#: its sleeve would stand off the shell's side, degrees.
+MAX_DRILL_TILT_DEG = 50.0
+#: Plastic kept between a drill's bore and a slot, mm.
+DRILL_SLOT_WALL_MM = 0.8
 
 
 def _unit(v) -> np.ndarray:
@@ -170,6 +206,7 @@ class Cut:
     centre: float  # the middle of the bone across, from ``point`` along ``across``
     half_span: float  # half the slot's length across, mm
     top: float  # how far out along ``travel`` its tower stands, from the line, mm
+    slot_mm: float = SLOT_MM  # the slot's width: the blade and its play
 
     def local(self, points: np.ndarray):
         rel = points - self.point
@@ -178,17 +215,17 @@ class Cut:
     def tower(self, points: np.ndarray) -> np.ndarray:
         n, y, t = self.local(points)
         return np.maximum.reduce(
-            (-WALL_MM - n, n - (SLOT_MM + WALL_MM), np.abs(y) - (self.half_span + WALL_MM), -t, t - self.top)
+            (-WALL_MM - n, n - (self.slot_mm + WALL_MM), np.abs(y) - (self.half_span + WALL_MM), -t, t - self.top)
         )
 
     def slot(self, points: np.ndarray) -> np.ndarray:
         n, y, _ = self.local(points)
-        return np.maximum.reduce((-n, n - SLOT_MM, np.abs(y) - self.half_span))
+        return np.maximum.reduce((-n, n - self.slot_mm, np.abs(y) - self.half_span))
 
     def ball(self) -> tuple[np.ndarray, float]:
         """A ball holding its tower, and the shell and bone under it."""
         centre = self.point + self.centre * self.across + 0.5 * self.top * self.travel
-        radius = np.sqrt((self.half_span + WALL_MM) ** 2 + (0.5 * self.top) ** 2 + (SLOT_MM + WALL_MM) ** 2)
+        radius = np.sqrt((self.half_span + WALL_MM) ** 2 + (0.5 * self.top) ** 2 + (self.slot_mm + WALL_MM) ** 2)
         return centre, float(radius) + 1.0
 
 
@@ -260,7 +297,7 @@ class Opening:
         a, b = self.cuts
         across, middle, travel = self._frame()
         top = max(a.top, b.top)
-        wide = float(np.linalg.norm(a.point - b.point)) + top + 2.0 * WALL_MM + SLOT_MM
+        wide = float(np.linalg.norm(a.point - b.point)) + top + 2.0 * WALL_MM + max(a.slot_mm, b.slot_mm)
         radius = np.sqrt((self.half_span() + WALL_MM) ** 2 + (0.5 * top) ** 2 + wide**2)
         return middle + 0.5 * top * travel, float(radius) + 2.0
 
@@ -275,6 +312,61 @@ class Screw:
         rel = points - self.point
         along = rel @ self.direction
         return np.linalg.norm(rel - along[:, None] * self.direction, axis=1) - 0.5 * SCREW_HOLE_MM
+
+
+@dataclass(eq=False)
+class Drill:
+    """One of the plate's screw holes, drilled through the guide before the cuts.
+
+    Along its axis ``t`` runs from ``point`` (where the plate's hole centre comes
+    to lie, carried into the leg) outwards along ``direction``; the bone is
+    between ``exit`` and ``entry``, both negative: the drill goes in at
+    ``entry`` and out of the far cortex at ``exit``."""
+
+    point: np.ndarray
+    direction: np.ndarray  # unit, out of the bone along the screw's axis
+    piece: int
+    hole: int  # the plate's hole number, from 1
+    diameter: float  # the drill's, mm
+    entry: float = 0.0
+    exit: float = 0.0
+    #: How far the guide's surface stands out from where the drill goes in: its
+    #: gap off the bone and its shell, mm.
+    shell: float = GAP_MM + BASE_MM
+
+    @property
+    def bore_radius(self) -> float:
+        return 0.5 * self.diameter + DRILL_PLAY_MM
+
+    @property
+    def sleeve_radius(self) -> float:
+        return self.bore_radius + SLEEVE_WALL_MM
+
+    @property
+    def top(self) -> float:
+        """Where its sleeve ends, along its axis."""
+        return self.entry + self.shell + SLEEVE_MM
+
+    def _local(self, points: np.ndarray):
+        rel = points - self.point
+        t = rel @ self.direction
+        r = np.linalg.norm(rel - t[:, None] * self.direction, axis=1)
+        return t, r
+
+    def bore(self, points: np.ndarray) -> np.ndarray:
+        """Negative inside the drill's way through the guide: all along its axis."""
+        _, r = self._local(points)
+        return r - self.bore_radius
+
+    def sleeve(self, points: np.ndarray) -> np.ndarray:
+        """Negative inside the sleeve: from just off the bone to its top."""
+        t, r = self._local(points)
+        return np.maximum.reduce((r - self.sleeve_radius, self.entry - t, t - self.top))
+
+    def ball(self) -> tuple[np.ndarray, float]:
+        middle = self.point + 0.5 * (self.entry + self.top) * self.direction
+        half = 0.5 * (self.top - self.entry)
+        return middle, float(np.hypot(half, self.sleeve_radius)) + 1.0
 
 
 @dataclass(eq=False)
@@ -295,6 +387,23 @@ class FibulaGuide:
     unscrewed: list[int] = field(default_factory=list)
     #: The bone's top, seen from the guide's face: see ``TopMap``.
     tops: object = None
+    #: The slots' width, and the blade they are checked with, mm.
+    slot_mm: float = SLOT_MM
+    blade_mm: float = BLADE_MM
+    #: The plate's screw holes drilled through it, and why any others are not.
+    drills: list = field(default_factory=list)
+    skipped_drills: list = field(default_factory=list)
+    #: Pieces held by their drills, the guide having no room for a screw in them.
+    held_by_drills: list = field(default_factory=list)
+    #: "in_situ": every cut made through it in the leg; "harvest": only the graft's
+    #: two ends, the joints being cut afterwards in the cage; "cage": the joints,
+    #: the graft pinned in it through the plate's drilled holes.
+    kind: str = "in_situ"
+    #: How far it stands off the bone, and its towers' height, mm.
+    gap_mm: float = GAP_MM
+    tower_mm: float = TOWER_MM
+    #: In a cage, how many pins hold each piece, by its number.
+    pins: dict = field(default_factory=dict)
 
     def field(self, points: np.ndarray, bone: np.ndarray) -> np.ndarray:
         """The guide, negative inside, at ``points`` whose distance to the bone is ``bone``.
@@ -307,11 +416,13 @@ class FibulaGuide:
         bone = np.asarray(bone, dtype=float)
         # Away from the shell's band round the bone and from every tower there is
         # nothing: the shell's own bound says so, and nothing else need be worked out.
-        solid = np.maximum(bone - (GAP_MM + BASE_MM), GAP_MM - bone)
+        gap = self.gap_mm
+        solid = np.maximum(bone - (gap + BASE_MM), gap - bone)
         balls = [opening.ball() for opening in self.openings]
         near_opening = [np.linalg.norm(points - c, axis=1) < r for c, r in balls]
-        active = bone < GAP_MM + BASE_MM + 1.0
-        for near in near_opening:
+        near_drill = [np.linalg.norm(points - c, axis=1) < r for c, r in (d.ball() for d in self.drills)]
+        active = bone < gap + BASE_MM + 1.0
+        for near in near_opening + near_drill:
             active |= near
         if not active.any():
             return solid
@@ -322,12 +433,16 @@ class FibulaGuide:
         half = np.radians(0.5 * WRAP_DEG)
         sector = np.maximum(-np.sin(half) * x + np.cos(half) * y, -np.sin(half) * x - np.cos(half) * y)
         part = np.maximum.reduce(
-            (GAP_MM - d, d - (GAP_MM + BASE_MM), sector, self.u_range[0] - u, u - self.u_range[1])
+            (gap - d, d - (gap + BASE_MM), sector, self.u_range[0] - u, u - self.u_range[1])
         )
         nears = [near[active] for near in near_opening]
         for opening, near in zip(self.openings, nears):
             if near.any():
                 part[near] = np.minimum(part[near], opening.tower(at[near]))
+        drill_nears = [near[active] for near in near_drill]
+        for drill, near in zip(self.drills, drill_nears):
+            if near.any():
+                part[near] = np.minimum(part[near], drill.sleeve(at[near]))
         for centre, radius, parts in self.labels:
             near = np.linalg.norm(at - centre, axis=1) < radius
             if not near.any():
@@ -338,11 +453,11 @@ class FibulaGuide:
         # Nothing within the gap of the bone, wherever the towers reach; and
         # nothing under the bone's top seen from the guide's face, so it lifts
         # straight off that face however its towers lean.
-        part = np.maximum(part, GAP_MM - d)
+        part = np.maximum(part, gap - d)
         if self.tops is not None:
             top = self.tops.at(u, y)
             under = np.isfinite(top)
-            part[under] = np.maximum(part[under], top[under] + GAP_MM - x[under])
+            part[under] = np.maximum(part[under], top[under] + gap - x[under])
         for opening, near in zip(self.openings, nears):
             if near.any():
                 part[near] = np.maximum(part[near], -opening.field(at[near]))
@@ -350,6 +465,9 @@ class FibulaGuide:
             near = np.abs((at - screw.point) @ self.axis) < SCREW_HOLE_MM
             if near.any():
                 part[near] = np.maximum(part[near], -screw.hole(at[near]))
+        for drill, near in zip(self.drills, drill_nears):
+            if near.any():
+                part[near] = np.maximum(part[near], -drill.bore(at[near]))
         solid[active] = part
         return solid
 
@@ -425,13 +543,52 @@ def _axial_gap(axis, a, b, points) -> np.ndarray:
     return height(b) - height(a)
 
 
-def plan_guide(plan, fibula, bone_points: np.ndarray, face: str = "lateral") -> FibulaGuide:
+def slot_width(blade_mm: float) -> float:
+    """The slot for a blade ``blade_mm`` thick: the blade, and play each side."""
+    return float(blade_mm) + 2.0 * SLOT_PLAY_MM
+
+
+def plan_guide(
+    plan,
+    fibula,
+    bone_points: np.ndarray,
+    face: str = "lateral",
+    blade_mm: float = BLADE_MM,
+    slot_mm: float | None = None,
+    drills=(),
+    kind: str = "in_situ",
+) -> FibulaGuide:
     """The guide for cutting ``plan``'s pieces from ``fibula``, seated on ``face``.
 
-    ``bone_points`` are points of the fibula's surface, in the leg.
+    ``bone_points`` are points of the fibula's surface, in the leg. Its slots are
+    ``slot_mm`` wide, the blade ``blade_mm`` and its play if not given. ``drills``
+    are the plate's screw holes to drill through it (see ``plate_drills``); those
+    it cannot guide are listed in ``skipped_drills``. ``kind`` "harvest" makes
+    only the graft's two end cuts, the joints being cut afterwards in the cage;
+    "cage" makes the joints' cuts, the graft pinned in it by ``drills``.
     """
+    if kind not in ("in_situ", "harvest", "cage"):
+        raise ValueError(f"unknown kind of fibula guide: {kind}")
     bone_points = np.asarray(bone_points, dtype=float)
-    faces = _faces_up_the_leg(plan)
+    slot = slot_width(blade_mm) if slot_mm is None else float(slot_mm)
+    if slot <= blade_mm:
+        raise ValueError(f"a {slot:.2f} mm slot cannot take a {blade_mm:.2f} mm blade")
+    every_face = _faces_up_the_leg(plan)
+    faces = every_face
+    stand_off, tower = GAP_MM, TOWER_MM
+    if kind == "harvest":
+        faces = [faces[0], faces[-1]]
+    elif kind == "cage":
+        if len(plan.pieces) < 2:
+            raise ValueError("A graft of one piece has no joint to cut in a cage.")
+        if not len(drills):
+            raise ValueError(
+                "A cage holds the graft by the plate's holes drilled through the harvest guide: "
+                "drill them through it first."
+            )
+        faces = faces[1:-1]
+        stand_off, tower = CAGE_GAP_MM, CAGE_TOWER_MM
+    reach_mm = stand_off + BASE_MM + tower
     low, high = plan.harvest_mm
     origin = fibula.point_at(low)
     axis = _unit(fibula.point_at(high) - origin)
@@ -454,34 +611,108 @@ def plan_guide(plan, fibula, bone_points: np.ndarray, face: str = "lateral") -> 
             centre, half_span = 0.0, radius + SLOT_REACH_MM
         around = bone_points[np.abs((bone_points - point) @ axis) < 4.0]
         outer = float(((around - point) @ side).max()) if len(around) else radius
-        top = (outer + GAP_MM + BASE_MM + TOWER_MM) / max(float(travel @ side), 0.5)
-        cuts.append(Cut(point, normal, number, cut_across, travel, centre, half_span, top))
-    openings: list[Opening] = [Opening((cuts[0],))]
+        top = (outer + stand_off + BASE_MM + tower) / max(float(travel @ side), 0.5)
+        cuts.append(Cut(point, normal, number, cut_across, travel, centre, half_span, top, slot))
+    # A cage has only joints: its cuts come in twos. The others start and end with
+    # a cut of the graft's own ends, each on its own.
+    first = 0 if kind == "cage" else 1
+    openings: list[Opening] = [] if kind == "cage" else [Opening((cuts[0],))]
     rib = float("inf")
-    for k in range(1, len(cuts) - 1, 2):
+    for k in range(first, len(cuts) - 1, 2):
         a, b = cuts[k], cuts[k + 1]
         # The room the guide takes over this joint: the bone under it and the
         # guide's depth above, on its face.
         region = bone_points[np.abs((bone_points - 0.5 * (a.point + b.point)) @ axis) < 12.0]
         facing = region[((region - a.point) @ side) >= 0.0] if len(region) else region
-        sample = np.vstack([facing + d * side for d in np.linspace(0.0, REACH_MM, 5)]) if len(facing) else facing
+        sample = np.vstack([facing + d * side for d in np.linspace(0.0, reach_mm, 5)]) if len(facing) else facing
         gap = float(_axial_gap(axis, a, b, sample).min()) if len(sample) else float(
             _axial_gap(axis, a, b, a.point[None, :])[0]
         )
-        if gap >= 2.0 * SLOT_MM + RIB_MM:
+        if gap >= 2.0 * slot + RIB_MM:
             openings.append(Opening((a,)))
             openings.append(Opening((b,)))
-            rib = min(rib, gap - 2.0 * SLOT_MM)
+            rib = min(rib, gap - 2.0 * slot)
         else:
             openings.append(Opening((a, b)))
-    openings.append(Opening((cuts[-1],)))
-    # Along the axis: from below the lowest tower to above the highest.
-    ends = [float((c.point - origin) @ axis) for c in cuts]
-    u_range = (min(ends) - (SLOT_MM + WALL_MM + END_MM), max(ends) + (SLOT_MM + WALL_MM + END_MM))
+            # A wedge that narrows towards the guide's face: its two cuts close in
+            # on each other above the bone. The window's walls stop while it is
+            # still wider than a slot (the planner keeps it so through REACH_MM;
+            # a cage's deeper towers would reach past that).
+            if len(facing):
+                heights = np.linspace(0.0, reach_mm, 25)
+                widths = np.array([float(_axial_gap(axis, a, b, facing + h * side).min()) for h in heights])
+                if widths[-1] < slot + WINDOW_OPEN_MM:
+                    open_ = heights[widths >= slot + WINDOW_OPEN_MM]
+                    cap = float(open_.max()) if len(open_) else 0.0
+                    for cut in (a, b):
+                        outer = float(((facing - cut.point) @ side).max())
+                        cut.top = min(cut.top, (outer + cap) / max(float(cut.travel @ side), 0.5))
+    if kind != "cage":
+        openings.append(Opening((cuts[-1],)))
+    # Along the axis: from below the lowest tower to above the highest; a cage
+    # from the graft's lower end to its upper.
+    ends = [float((np.asarray(f.point, dtype=float) - origin) @ axis) for f, _ in every_face]
+    if kind != "cage":
+        ends = [float((c.point - origin) @ axis) for c in cuts]
+    u_range = (min(ends) - (slot + WALL_MM + END_MM), max(ends) + (slot + WALL_MM + END_MM))
     guide = FibulaGuide(origin, axis, side, across, face, u_range, cuts, openings, [], [], rib)
+    guide.slot_mm, guide.blade_mm, guide.kind = slot, float(blade_mm), kind
+    guide.gap_mm, guide.tower_mm = stand_off, tower
     guide.tops = TopMap.of(bone_points, origin, axis, side, across)
+    guide.drills, guide.skipped_drills = _guided_drills(guide, drills, bone_points)
+    if kind == "cage":
+        guide.pins = {p.number: sum(1 for d in guide.drills if d.piece == p.number) for p in plan.pieces}
     _place_screws_and_labels(guide, plan, fibula, bone_points)
     return guide
+
+
+def _guided_drills(guide: FibulaGuide, drills, bone_points) -> tuple[list, list]:
+    """The drills the guide can hold, and why it cannot hold the others: one that
+    leans too far from its face, comes in outside its wrap, or runs into a slot."""
+    from dataclasses import replace
+
+    kept, skipped = [], []
+    radius_out = guide.gap_mm + BASE_MM
+    half = np.radians(0.5 * WRAP_DEG)
+    for drill in drills:
+        drill = replace(drill, shell=radius_out)
+        tilt = float(np.degrees(np.arccos(np.clip(drill.direction @ guide.side, -1.0, 1.0))))
+        if tilt > MAX_DRILL_TILT_DEG:
+            skipped.append((drill.hole, f"leans {tilt:.0f} degrees from the guide's face"))
+            continue
+        # Where it comes through the shell: within the wrap, its sleeve and all.
+        at = drill.point + (drill.entry + radius_out) * drill.direction - guide.origin
+        x, y = float(at @ guide.side), float(at @ guide.across)
+        reach = max(float(np.hypot(x, y)), 1.0)
+        if abs(float(np.arctan2(y, x))) + drill.sleeve_radius / reach > half:
+            skipped.append((drill.hole, "comes in outside the guide's wrap round the bone"))
+            continue
+        # Plastic all round its bore, between it and every slot.
+        t = np.linspace(drill.entry, drill.top, 24)
+        ring = [np.cos(a) * _square_to(drill.direction) + np.sin(a) * np.cross(drill.direction, _square_to(drill.direction))
+                for a in np.linspace(0.0, 2.0 * np.pi, 16, endpoint=False)]
+        wall = drill.bore_radius + DRILL_SLOT_WALL_MM
+        samples = np.vstack([drill.point + np.outer(t, drill.direction) + wall * r for r in ring])
+        if any(float(o.field(samples).min()) < 0.0 for o in guide.openings):
+            skipped.append((drill.hole, "is too close to a slot to have plastic round it"))
+            continue
+        u = float((drill.point - guide.origin) @ guide.axis)
+        if not guide.u_range[0] + drill.sleeve_radius <= u <= guide.u_range[1] - drill.sleeve_radius:
+            skipped.append((drill.hole, "is beyond the guide's ends"))
+            continue
+        kept.append(drill)
+    return kept, skipped
+
+
+def _square_to(direction: np.ndarray) -> np.ndarray:
+    """A unit vector square to ``direction``."""
+    other = np.array([1.0, 0.0, 0.0]) if abs(direction[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
+    return _unit(np.cross(direction, other))
+
+
+def _distance_to_line(points: np.ndarray, point: np.ndarray, direction: np.ndarray) -> np.ndarray:
+    rel = points - point
+    return np.linalg.norm(rel - np.outer(rel @ direction, direction), axis=1)
 
 
 def _outer_height(bone_points, origin, axis, side, across, u: float, y: float) -> float:
@@ -506,37 +737,79 @@ def _radius_at(bone_points, origin, axis, side, across, u: float, angle: float) 
 
 
 def _place_screws_and_labels(guide: FibulaGuide, plan, fibula, bone_points) -> None:
+    """Screw holes to hold the guide, in each piece clear of its towers and of
+    the drills, and the pieces' numbers. A harvest guide is screwed only in the
+    graft's two end pieces, the only ones it cuts."""
     axis, side, across, origin = guide.axis, guide.side, guide.across, guide.origin
     radius = 0.5 * SCREW_HOLE_MM
     clear_of_towers = WALL_MM + SCREW_CLEAR_MM + radius
     in_bone = SCREW_BONE_MM + radius
-    for piece in plan.pieces_up_the_leg():
-        own = [c for c in guide.cuts if c.piece == piece.number]
-        lower, upper = sorted(own, key=lambda c: float((c.point - origin) @ axis))
+    cut_here = [c.point for c in guide.cuts]
+    pieces = plan.pieces_up_the_leg()
+    if guide.kind == "harvest":
+        screwed = {pieces[0].number, pieces[-1].number}
+    elif guide.kind == "cage":
+        # Held by its pins; a piece with too few gets a screw too, if it has room.
+        screwed = {p.number for p in pieces if guide.pins.get(p.number, 0) < CAGE_PINS}
+    else:
+        screwed = {p.number for p in pieces}
+    shell = guide.gap_mm + BASE_MM
 
-        def at_level(cut: Cut, height: float) -> float:
-            # Where the cut's plane is along the axis, ``height`` out on the guide's face.
-            return float((cut.point - origin) @ axis) - height * float(side @ cut.normal) / float(axis @ cut.normal)
+    def is_cut(face_) -> bool:
+        return any(np.linalg.norm(np.asarray(face_.point, dtype=float) - p) < 1e-6 for p in cut_here)
 
+    def at_level(face_, height: float) -> float:
+        # Where the face's plane is along the axis, ``height`` out on the guide's face.
+        normal = _unit(face_.normal)
+        return float((np.asarray(face_.point, dtype=float) - origin) @ axis) - height * float(side @ normal) / float(
+            axis @ normal
+        )
+
+    def levels(face_, entry: float):
+        out = [(entry, in_bone), (entry - SCREW_DEPTH_MM, in_bone)]
+        if is_cut(face_):
+            out.append((entry + shell, clear_of_towers))
+        return out
+
+    for piece in pieces:
+        lower, upper = sorted(
+            (piece.distal_face, piece.proximal_face),
+            key=lambda f: float((np.asarray(f.point, dtype=float) - origin) @ axis),
+        )
         # A cut leans, and the bone's surface rises and falls: try each place along
         # the piece, with the bone's surface where the screw goes in there, and keep
-        # those whose whole path is clear of the towers at the guide's surface and
-        # inside the piece from the bone's surface to the screw's tip.
-        ends = [float((c.point - origin) @ axis) for c in (lower, upper)]
+        # those whose whole path is clear of the towers at the guide's surface,
+        # inside the piece from the bone's surface to the screw's tip, and clear
+        # of every drill and its sleeve.
+        ends = [float((np.asarray(f.point, dtype=float) - origin) @ axis) for f in (lower, upper)]
         candidates = np.arange(min(ends) - 15.0, max(ends) + 15.0, 0.5)
         fits = []
         for u in candidates:
             entry = _outer_height(bone_points, origin, axis, side, across, float(u), 0.0)
-            checks = [(entry + GAP_MM + BASE_MM, clear_of_towers), (entry, in_bone), (entry - SCREW_DEPTH_MM, in_bone)]
-            fits.append(all(at_level(lower, h) + m <= u <= at_level(upper, h) - m for h, m in checks))
+            ok = all(at_level(lower, h) + m <= u for h, m in levels(lower, entry)) and all(
+                u <= at_level(upper, h) - m for h, m in levels(upper, entry)
+            )
+            if ok and guide.drills:
+                line = origin + u * axis + np.outer(np.linspace(entry - SCREW_DEPTH_MM, entry + shell + 1.0, 12), side)
+                ok = all(
+                    float(_distance_to_line(line, d.point, d.direction).min()) >= d.sleeve_radius + radius + 0.5
+                    for d in guide.drills
+                )
+            fits.append(ok)
         fits = np.array(fits)
         run = _longest_run(fits)
         text = str(piece.number)
         label_half = 0.5 * len(text) * (0.6 * DIGIT_HEIGHT_MM + 0.8)
         middle = 0.5 * sum(ends)
-        if run is None:
-            guide.unscrewed.append(piece.number)
-            places, label_at = [], (middle, 0.0)
+        wanted = piece.number in screwed
+        if run is None or not wanted:
+            if wanted:
+                if guide.kind != "cage" and any(d.piece == piece.number for d in guide.drills):
+                    guide.held_by_drills.append(piece.number)
+                elif guide.kind != "cage" or guide.pins.get(piece.number, 0) < CAGE_PINS:
+                    guide.unscrewed.append(piece.number)
+            places = []
+            label_at = (middle, 0.0) if run is None else (0.5 * (candidates[run[0]] + candidates[run[1]]), 0.0)
         else:
             lo, hi = float(candidates[run[0]]), float(candidates[run[1]])
             if hi - lo >= 2.0 * (label_half + SCREW_CLEAR_MM + radius) and hi - lo >= TWO_SCREWS_MM:
@@ -548,9 +821,9 @@ def _place_screws_and_labels(guide: FibulaGuide, plan, fibula, bone_points) -> N
         for u in places:
             guide.screws.append(Screw(origin + u * axis, side.copy(), piece.number))
         u, y = label_at
-        guide.labels.append(_word(_label(text, guide, bone_points, u, y)))
-    # The proximal end: a P beyond the highest tower.
-    top = max(float((c.point - origin) @ axis) for c in guide.cuts) + SLOT_MM + WALL_MM + 0.5 * END_MM
+        guide.labels.append(_word(_label(text, guide, bone_points, float(u), y)))
+    # The proximal end: a P beyond the highest tower, or in a cage beyond the graft.
+    top = guide.u_range[1] - 0.5 * END_MM
     guide.labels.append(_word(_label("P", guide, bone_points, top, 0.0)))
 
 
@@ -579,11 +852,11 @@ def _label(text: str, guide: FibulaGuide, bone_points, u: float, y: float) -> li
     """Raised characters on the shell at ``u`` along and about ``y`` across, reading
     up the leg, flat on the shell where they stand: sunk 0.3 mm into it."""
     reach = _radius_at(bone_points, guide.origin, guide.axis, guide.side, guide.across, u, 0.0)
-    angle = y / max(reach + GAP_MM + BASE_MM, 1.0)
+    angle = y / max(reach + guide.gap_mm + BASE_MM, 1.0)
     radius = _radius_at(bone_points, guide.origin, guide.axis, guide.side, guide.across, u, angle)
     normal = np.cos(angle) * guide.side + np.sin(angle) * guide.across
     up = _unit(np.cross(normal, guide.axis))
-    centre = guide.origin + u * guide.axis + (radius + GAP_MM + BASE_MM) * normal
+    centre = guide.origin + u * guide.axis + (radius + guide.gap_mm + BASE_MM) * normal
     return digit_parts(text, centre, guide.axis, up, normal)
 
 
@@ -605,11 +878,28 @@ class GuideCheck:
     #: The graft's joints, and how many of them have one window for both cuts.
     joints: int = 0
     windows: int = 0
+    #: The blade it was checked with and its slots' width.
+    blade_mm: float = BLADE_MM
+    slot_mm: float = SLOT_MM
+    kind: str = "in_situ"
+    #: The plate's holes drilled through it: how many; the least bone of its own
+    #: piece round any drill's whole path; the least room round a drill in its
+    #: bore (positive: the bore is open all the way); the deepest any drill must
+    #: go from its sleeve's top to come out of the far cortex.
+    drills: int = 0
+    drill_margin_mm: float = float("inf")
+    drill_clear_mm: float = float("inf")
+    drill_depth_mm: float = 0.0
+    skipped_drills: list = field(default_factory=list)
+    held_by_drills: list[int] = field(default_factory=list)
+    #: How far it was made to stand off the bone, mm; in a cage, each piece's pins.
+    gap_mm: float = GAP_MM
+    pins: dict = field(default_factory=dict)
 
     @property
     def ok(self) -> bool:
         return (
-            self.bone_clear_mm >= GAP_MM - 0.05
+            self.bone_clear_mm >= self.gap_mm - 0.05
             and self.lift_off_mm <= 0.05
             and self.blade_clear_mm > 0.0
             and self.uncut_share <= 0.001
@@ -617,29 +907,87 @@ class GuideCheck:
             and self.rib_mm >= RIB_MM - 1e-6
             and self.screw_margin_mm >= 1.0
             and not self.unscrewed
+            and (self.drills == 0 or (self.drill_margin_mm >= 1.0 and self.drill_clear_mm > 0.0))
+            and (self.kind != "cage" or self.joints > 0)
         )
 
     def lines(self) -> list[str]:
-        return [
-            f"Seated, it stands {self.bone_clear_mm:.2f} mm off the bone at its closest.",
+        play = self.slot_mm - self.blade_mm
+        purpose = {
+            "harvest": "It makes the graft's two end cuts and drills the plate's holes; the joints are cut in the cage.",
+            "cage": "The graft, lifted out, lies in it pinned through the plate's drilled holes; it guides the "
+                    "joints' cuts.",
+        }.get(self.kind, "It makes every cut of the graft in the leg.")
+        seated = f"Seated, it stands {self.bone_clear_mm:.2f} mm off the bone at its closest"
+        out = [
+            purpose,
+            seated + (", room for the muscle cuff." if self.kind == "cage" else "."),
             "It lifts straight off its face." if self.lift_off_mm <= 0.05 else
             f"Lifting it off its face it would catch the bone by {self.lift_off_mm:.2f} mm.",
-            f"A {BLADE_MM:.1f} mm blade runs freely down every slot, with "
-            f"{SLOT_MM - BLADE_MM:.1f} mm of play." if self.blade_clear_mm > 0.0 else
-            f"A {BLADE_MM:.1f} mm blade catches on the guide in a slot.",
+            f"A {self.blade_mm:.2f} mm blade runs freely down every {self.slot_mm:.2f} mm slot, with "
+            f"{play:.2f} mm of play." if self.blade_clear_mm > 0.0 else
+            f"A {self.blade_mm:.2f} mm blade catches on the guide in a slot.",
             "Every cut's slot reaches across the whole bone." if self.uncut_share <= 0.001 else
             f"{self.uncut_share:.1%} of a cut's bone is out of the blade's reach.",
             "No slot lets the saw into a piece that is kept." if self.kerf_into_piece_mm <= 0.05 else
             f"A slot lets the saw {self.kerf_into_piece_mm:.2f} mm into a kept piece.",
             self._joint_line(),
-            f"Each screw goes into its own piece, {self.screw_margin_mm:.1f} mm or more from its cuts."
-            if not self.unscrewed else
-            "Piece " + ", ".join(str(i) for i in self.unscrewed) + " is too short for a screw clear of its slots.",
         ]
+        if self.kind == "cage":
+            out.extend(self._pin_lines())
+        elif self.unscrewed:
+            out.append("Piece " + ", ".join(str(i) for i in self.unscrewed) + " is too short for a screw clear of its slots.")
+        elif self.screw_margin_mm < float("inf"):
+            out.append(f"Each screw goes into its own piece, {self.screw_margin_mm:.1f} mm or more from its cuts.")
+        if self.held_by_drills:
+            out.append(
+                "Piece " + ", ".join(str(i) for i in self.held_by_drills)
+                + " has no room for a screw: leave the drill bits in its plate holes while it is cut."
+            )
+        out.extend(self._drill_lines())
+        return out
+
+    def _pin_lines(self) -> list[str]:
+        out = []
+        held = [n for n, count in sorted(self.pins.items()) if count >= CAGE_PINS]
+        if held:
+            out.append(
+                "Piece " + ", ".join(map(str, held)) + f" {'is' if len(held) == 1 else 'are'} held by "
+                f"{CAGE_PINS} or more pins: drill bits or k-wires of the drill's size, through the cage's "
+                "sleeves into the holes drilled at harvest."
+            )
+        few = [n for n, count in sorted(self.pins.items()) if count < CAGE_PINS]
+        for n in few:
+            screwed = n not in self.unscrewed
+            out.append(
+                f"Piece {n} has {self.pins[n]} pin{'' if self.pins[n] == 1 else 's'}: "
+                + ("a screw holds it too." if screwed else "hold it in the cage with bone forceps while it is cut.")
+            )
+        return out
+
+    def _drill_lines(self) -> list[str]:
+        out = []
+        if self.kind == "cage":
+            for hole, reason in self.skipped_drills:
+                out.append(f"Plate hole {hole} is not pinned in the cage: it {reason}.")
+            return out
+        if self.drills:
+            out.append(
+                f"{self.drills} of the plate's holes are drilled through it, each in its own piece, "
+                f"{self.drill_margin_mm:.1f} mm or more from its cuts; the deepest goes "
+                f"{self.drill_depth_mm:.0f} mm from its sleeve's top."
+                if self.drill_clear_mm > 0.0 else
+                f"{self.drills} of the plate's holes are drilled through it, but a bore is blocked."
+            )
+        for hole, reason in self.skipped_drills:
+            out.append(f"Plate hole {hole} is not drilled through it: it {reason}.")
+        return out
 
     def _joint_line(self) -> str:
         if self.joints == 0:
             return "One piece: no joint to cut."
+        if self.kind == "harvest":
+            return f"The {self.joints} joint{'s are' if self.joints != 1 else ' is'} left for the cage."
         if self.windows == self.joints:
             return "Each joint has one window, its two walls guiding its two cuts."
         line = f"The thinnest plastic between two slots is {self.rib_mm:.1f} mm."
@@ -672,7 +1020,7 @@ def check_guide(
     if printed_clear_mm is not None:
         clear = float(printed_clear_mm)
     # Lift it off: every bit of it near the bone moved straight out along its face.
-    near = inside & (distance < GAP_MM + 2.0)
+    near = inside & (distance < guide.gap_mm + 2.0)
     points = _grid_points_where(bone, near)
     worst = 0.0
     for t in np.arange(step, 6.0 + 1e-9, step):
@@ -681,8 +1029,9 @@ def check_guide(
     blade_clear = float("inf")
     uncut = 0.0
     bone_in = _grid_points_where(bone, distance < 0.0)
+    blade = guide.blade_mm
     for cut in guide.cuts:
-        n = np.array([0.05, 0.5 * BLADE_MM, BLADE_MM - 0.05])
+        n = np.array([0.05, 0.5 * blade, blade - 0.05])
         y = np.linspace(-cut.half_span + 0.1, cut.half_span - 0.1, int(2.0 * cut.half_span / 0.25) + 1)
         t = np.arange(-cut.top, cut.top + 2.0, 0.25)
         nn, yy, tt = np.meshgrid(n, y, t, indexing="ij")
@@ -695,7 +1044,7 @@ def check_guide(
         blade_clear = min(blade_clear, float(guide.field(samples, bone.sample(samples)).min()))
         # The bone in the cut's plane, and how much of it the slot's length covers.
         local_n, local_y, _ = cut.local(bone_in)
-        in_plane = (local_n >= 0.0) & (local_n <= BLADE_MM)
+        in_plane = (local_n >= 0.0) & (local_n <= blade)
         if in_plane.any():
             uncut = max(uncut, float(np.mean(np.abs(local_y[in_plane]) > cut.half_span)))
     # The saw anywhere in a slot or a window: does it reach into a kept piece?
@@ -721,6 +1070,7 @@ def check_guide(
         entry = out[entering[0] + 1]
         path = screw.point + np.outer(np.arange(entry, entry - SCREW_DEPTH_MM - 1e-9, -0.25), screw.direction)
         margin = min(margin, float(_in_piece_depth(by_number[screw.piece], path).min()))
+    drill_margin, drill_clear, drill_depth = _check_drills(guide, plan, bone)
     return GuideCheck(
         bone_clear_mm=clear,
         lift_off_mm=worst,
@@ -732,7 +1082,110 @@ def check_guide(
         unscrewed=list(guide.unscrewed),
         joints=len(plan.pieces) - 1,
         windows=sum(1 for o in guide.openings if o.is_window),
+        blade_mm=guide.blade_mm,
+        slot_mm=guide.slot_mm,
+        kind=guide.kind,
+        drills=len(guide.drills),
+        drill_margin_mm=drill_margin,
+        drill_clear_mm=drill_clear,
+        drill_depth_mm=drill_depth,
+        skipped_drills=list(guide.skipped_drills),
+        held_by_drills=list(guide.held_by_drills),
+        gap_mm=guide.gap_mm,
+        pins=dict(guide.pins),
     )
+
+
+def _ring(direction: np.ndarray, radius: float, count: int = 12) -> np.ndarray:
+    """Points round ``direction``, ``radius`` from it: (count, 3) offsets."""
+    a = _square_to(direction)
+    b = np.cross(direction, a)
+    angles = np.linspace(0.0, 2.0 * np.pi, count, endpoint=False)
+    return radius * (np.outer(np.cos(angles), a) + np.outer(np.sin(angles), b))
+
+
+def _check_drills(guide: FibulaGuide, plan, bone: Grid) -> tuple[float, float, float]:
+    """Drive a drill down every sleeve, on the bone as the scan has it: the least
+    bone of its own piece round any drill's path from where it goes in to where
+    it comes out, the least room round it in its bore, and the deepest it goes
+    from its sleeve's top to 1 mm past the far cortex."""
+    margin, clear, depth = float("inf"), float("inf"), 0.0
+    by_number = {p.number: p for p in plan.pieces}
+    for drill in guide.drills:
+        t = np.arange(drill.top + 2.0, drill.exit - 15.0, -0.1)  # from beyond the guide, inwards
+        line = drill.point + np.outer(t, drill.direction)
+        inside = bone.sample(line) < 0.0
+        if not inside.any():
+            margin = min(margin, -1.0)
+            continue
+        entry, exit_ = float(t[np.flatnonzero(inside)[0]]), float(t[np.flatnonzero(inside)[-1]])
+        ring = _ring(drill.direction, 0.5 * drill.diameter)
+        path = np.arange(exit_, entry + 1e-9, 0.25)
+        samples = (drill.point + np.outer(path, drill.direction))[:, None, :] + ring[None, :, :]
+        margin = min(margin, float(_in_piece_depth(by_number[drill.piece], samples.reshape(-1, 3)).min()))
+        way = np.arange(entry + guide.gap_mm, drill.top + 1e-9, 0.25)
+        samples = ((drill.point + np.outer(way, drill.direction))[:, None, :] + ring[None, :, :]).reshape(-1, 3)
+        clear = min(clear, float(guide.field(samples, bone.sample(samples)).min()))
+        depth = max(depth, drill.top - exit_ + 1.0)
+    return margin, clear, depth
+
+
+#: A plate's hole lands on a piece when the piece's bone lies within this of its
+#: centre, along its axis, mm.
+DRILL_REACH_MM = 4.0
+
+
+def plate_drills(plan, bone_points: np.ndarray, hole_centres, hole_axes, drill_mm: float):
+    """The bent plate's screw holes that land on the graft, as drills in the leg.
+
+    ``hole_centres`` and ``hole_axes`` are the plate's in the jaw, each axis out
+    of the bone. Each hole is carried into the leg with each piece in turn, and
+    goes with the one whose bone lies under it and holds the drill's whole path
+    deepest, from the near cortex out of the far one: the bone the drill meets
+    along its line, whichever piece it belongs to, so a hole that would come out
+    through a cut face is seen to. Returns the drills, and ``(hole, reason)`` for
+    holes that land on a piece too near one of its cuts to be drilled; holes over
+    the jaw's own bone are neither.
+    """
+    bone_points = np.asarray(bone_points, dtype=float)
+    drills, refused = [], []
+    ring = None
+    for index, (centre, out) in enumerate(zip(np.asarray(hole_centres, float), np.asarray(hole_axes, float))):
+        best = None
+        for piece in plan.pieces:
+            back = piece.to_jaw.inverse()
+            c = back.rotation @ centre + back.translation
+            a = _unit(back.rotation @ out)
+            rel = bone_points - c
+            t = rel @ a
+            near = (t < 2.0) & (t > -60.0)
+            near &= np.linalg.norm(rel - np.outer(t, a), axis=1) < 1.0
+            if near.sum() < 2:
+                continue
+            near_points = bone_points[near]
+            own = _in_piece_depth(piece, near_points) > -1.0
+            if own.sum() < 2 or float(t[near][own].max()) < -DRILL_REACH_MM:
+                continue
+            # The drill goes through all the bone on its line, the piece's or not.
+            ts = t[near]
+            entry, exit_ = float(ts.max()), float(ts.min())
+            ring = _ring(a, 0.5 * drill_mm)
+            path = c + np.outer(np.arange(exit_, entry + 1e-9, 0.25), a)
+            samples = (path[:, None, :] + ring[None, :, :]).reshape(-1, 3)
+            margin = float(_in_piece_depth(piece, samples).min())
+            if best is None or margin > best[0]:
+                best = (margin, piece, c, a, entry, exit_)
+        if best is None:
+            continue
+        margin, piece, c, a, entry, exit_ = best
+        if margin < DRILL_BONE_MM:
+            refused.append(
+                (index + 1, f"would come out through a cut of piece {piece.number}" if margin < 0.0
+                 else f"lies {margin:.1f} mm from a cut of piece {piece.number}")
+            )
+            continue
+        drills.append(Drill(c, a, piece.number, index + 1, float(drill_mm), entry, exit_))
+    return drills, refused
 
 
 def _grid_points_where(grid: Grid, mask: np.ndarray) -> np.ndarray:

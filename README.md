@@ -119,20 +119,14 @@ Choosing a plate changes the geometry, not just a number. Every entry in
 `mandiplan/data/plates/` is a real watertight solid, loaded and placed as
 itself; there is no proxy shape anywhere in the viewport or in any export.
 
-**Everything shipped here is generic** — built by `tools/make_plate_assets.py`
-from published dimensional classes, not from any manufacturer's CAD, and
-labelled "Generic parametric approximation" in the interface and in every
-export. Manufacturers do not publish their CAD; what they and the literature
-do publish is dimensions, and those are what these plates follow:
-
-| family | section | pitch | built from |
-| --- | --- | --- | --- |
-| Low-profile reconstruction 2.4 | 2.4 × 8.0 mm | 8 mm | FE study: conventional low-profile 2.4 plate, 135 × 8 × 2.4 mm |
-| Locking reconstruction 2.4 | 2.5 × 8.0 mm, threaded holes | 8 mm | locking reconstruction plate 2.4: 2.5 mm thick, 2.4/3.0 locking screws |
-| Heavy reconstruction | 2.8 × 10 mm | 9 mm | 2.8 mm profile-height plates; ~10 mm catalogue widths |
-| Primary reconstruction 1.5 | 1.5 × 6.0 mm | 7 mm | 1.5 mm plates for primary reconstruction, not load-bearing |
-| Miniplate 2.0 | 1.0 × 4.3 mm | 6 mm | FE studies: 2.0 4-hole miniplate, 26 × 4.3 × 1.0 mm |
-| Preformed body, angle, hemimandibular (5 + 17), full mandibular (6 + 13 + 6) | as their straight family | | published preformed configurations |
+**Every plate here is one maker's product, modelled 1:1** by `tools/make_plate_assets.py`
+from the drawings its maker publishes at a stated scale, or measured from the plate in hand.
+None is the maker's CAD, and none claims to be: each says where its dimensions came from and
+how closely they could be read, and is labelled *Modelled from the manufacturer's published
+drawings* or *Measured from the plate in hand* in the interface and in every export. A range
+whose drawings are not to a scale that can be checked is left out rather than guessed:
+DePuy Synthes MatrixMANDIBLE's "shown actual size" drawings are each fitted to the page's
+column. Measure a plate in hand to add it.
 
 In step 5 the plate is chosen as **Brand**, then **Plate** (its shape), then
 **Length** (its hole count). Plates modelled on a manufacturer's range are
@@ -142,9 +136,8 @@ their dimensions came from:
 | brand › shape | holes | section | pitch | measured from |
 | --- | --- | --- | --- | --- |
 | KLS Martin LevelOne › 32 shapes, 53 plates (green): miniplates 1.0, fracture plates 1.5 and 2.0, primary reconstruction plates 2.0 and 2.5, reconstruction plates 2.7 (3.0 mm profile); straight, angled (left / right), double-angled 6 + n + 6 and contoured | as the catalogue lists | 1.0–3.0 mm profiles, round lobes and waists as drawn, threaded holes | 4.0–8.0 mm | each plate's 1:1 drawing in the LevelOne Fixation 2.0–2.7 catalogue (90-442-02-04): hole centres, and so the shape, pitch, lobe, waist and bore, measured off it; data in `tools/data/kls_levelone.json` |
-| DePuy Synthes MatrixMANDIBLE › Angle reconstruction plate 2.8, left / right (gold) | 7 × 23, ramus limb at 55° | 2.8 mm, round lobes 8.5 mm, waist 6.0 mm, 2.9 mm locking screws | 8.5 mm | the technique guide's drawings (DSUSCMF04140034), scaled so the bore passes a 2.9 mm screw |
-| DePuy Synthes MatrixMANDIBLE › Reconstruction plate 2.8, straight (gold) | 12, 20 | as above | 8.5 mm | as above |
-| DePuy Synthes (plate in hand) › Angled reconstruction plate, square segments, left / right (gold) | 6 + 12, 6 + 18, ramus limb at 54° | raised square segments 3.2 mm (caliper) on 2.5 mm bridges (estimate), 7.4 mm wide | 8.4 mm | photographs of the plate, scaled by the KLS Martin plate beside it |
+| Medartis MODUS 2 › 13 plates: TriLock 1.5 straight, straight with a 12 or 18 mm bar, anatomical 3 + 6 and LC 5 + 15 (left / right), LCL 6 + 19 + 6 | 4 to 31, as the brochure lists | 1.5 mm, 6.5 mm across the lobes, 2.7 mm bore | 9.0 mm | each plate's drawing in the MODUS 2 Mandible product information (MANDIBLE2-09200001): straight plates at 1:1, anatomical at 1:2, each drawing's size checked against the length the page prints; data in `tools/data/medartis_modus2.json` |
+| DePuy Synthes (plate in hand) › Angled reconstruction plate, square segments, left / right (gold) | 6 + 18, ramus limb at 54° | raised square segments 3.2 mm (caliper) on 2.5 mm bridges (estimate), 7.4 mm wide | 8.4 mm | photographs of the plate, scaled by the KLS Martin plate beside it |
 
 None of these is the manufacturer's CAD; each is drawn from the figures its
 sources give, and the remaining estimates are named there. Not modelled from the KLS
@@ -632,10 +625,31 @@ and shows the fibula with its cuts and pieces where they lie in the leg.
 
 **The cutting guide.** *Make the cutting guide* builds it on the fibula as the
 CT shows it, at printing resolution: a shell 0.3 mm off the bone and 3 mm thick,
-wrapped 120° round the face it sits on; a slot 1.0 mm wide at each end of the
-graft and a window at each joint, in towers 8 mm high with 3 mm walls; holes for
-2.0 mm screws in every piece; the pieces' numbers raised on it, and a P at its
-proximal end. Each slot's wall on the kept piece's side lies on the planned
+wrapped 120° round the face it sits on; a slot at each end of the graft and a
+window at each joint, in towers 8 mm high with 3 mm walls; holes for 2.0 mm screws
+in every piece; the pieces' numbers raised on it, and a P at its proximal end.
+
+*Saw blade* sizes the slots: each is the blade's cut, its teeth's set included, and
+0.2 mm each side. The list holds blades by DePuy Synthes, Stryker, Medtronic, MicroAire,
+Conmed, Aesculap and KLS Martin's ReconGuide, and Mectron's piezo inserts, each with
+where its figures came from; where a maker gives only the blade's body or only its cut,
+the other is taken 0.2 mm from it and said to be assumed. *A blade I have measured*
+takes your own. The panel says how far the blade's body can lean in its slots.
+
+*Guide* is one guide with every cut made in the leg, or a **harvest guide, then a
+cage**: the harvest guide makes only the graft's two end cuts; the graft comes out on
+its pedicle and is laid in the cage, the same shell with 1 mm more room for the muscle
+cuff, towers 12 mm high, and pins through it into the graft, where the wedges are cut
+on the table.
+
+*Drill the bent plate's holes through it* puts a sleeve over each of the plate's holes
+that lands on the graft, coaxial with the bent plate's hole, for the drill that plate's
+system lists for its screws (KLS Martin, Medartis and DePuy Synthes, from their own
+guides). The holes are drilled before any cut, so the plate goes onto the shaped graft
+by holes already where the plan put them; in the cage the pins go into those holes. A
+hole whose drill would pass within 1.5 mm of a cut, lean more than 50° from the guide's
+face or come in outside its wrap is not drilled, and the panel and the table say which
+and why. Each slot's wall on the kept piece's side lies on the planned
 cut, so wherever the blade runs in it the saw takes bone that is thrown away,
 never a piece. No part of it lies under the bone seen from its face, so it
 lifts straight off however its towers lean, and each screw's whole path, 8 mm
@@ -700,6 +714,16 @@ Holes stay exactly the plate's distance apart. Each lobe around a hole stays rig
 the bending is in the bridges, as on the bench. Drawing a path by hand is still there, and
 takes over from all this; a drawn path is smoothed more, as clicks need.
 
+**Drag it where you want it.** Press on the plate the plan placed, in the 3-D view, and drag:
+it slides along the jaw with the cursor, the same way round, on the same route along the lower border, and
+is fitted to the bone again as it goes and once more where you let go. A click on the plate
+without moving does nothing, and a drag anywhere else still turns the view. Dragged, it stays
+where you left it when the cuts move, the jaw changes or another plate is chosen, and the
+panel says so; **Place this plate on the jaw again** lets the plan choose once more, and
+**Undo** puts it back. It moves along the jaw only: to put it higher, draw the path by hand.
+A path drawn by hand is not dragged: a drag on it turns the view, as before. A plate longer
+than the route cannot slide, and stays centred.
+
 ### Bend the plate on printed keys
 
 The **Bending guide (STL + table)** in **7 · Export** is one small printed key for each
@@ -724,8 +748,12 @@ The key bears on the head's arch, not its lobes, so it is a solid block where th
 goes through it; the lobes stand clear of the plate throughout. Past its two faces the key
 rises away steeply, so the rest of the plate, bent already or not yet, never touches it.
 The second pin is flattened along the plate, so that the two holes can close up or spread
-a little as the bridge between them bends without either pin binding. A twist goes in the
-same key as that bridge's out-of-plane bend; past about 8° start it with twisting irons.
+a little as the bridge between them bends without either pin binding. A twist of up to 8°
+goes in the same key as that bridge's out-of-plane bend. More than a press gives is made last,
+by hand with twisting irons, and checked on a **T key**: a gauge whose two faces are the
+plate's lobes as they should end up, laid on rather than pressed. A bend past what DePuy
+Synthes allows one bridge (more than 20° in the plate's plane or of twist, more than 30° out
+of it, between two holes) is warned of, with where to spread it.
 
 **A keys, checked.** A lobe of a plate is round about its hole, so a flat face cannot stop
 an in-plane bend: the lobe turns about its hole and still touches it. A keys are flat
@@ -737,12 +765,26 @@ hole.
 **Each key is checked before it is written.** Its press is followed in 12 steps, from the
 plate as it reaches the key to the stop, and the table gives what was found: how close the
 rest of the plate comes to the key and to the bender's head, how close each pin comes to
-its hole's wall, and the bending stress in the key at 2000 N on the post, a hard squeeze.
-On both scans tried, for three plates each, the rest of the plate stays 0.4 mm or more off
-the keys and 1 mm off the head, the pins 0.13 mm or more off their holes' walls, and the
-keys see 28 to 46 MPa, under half what a rigid printing resin takes in bending; the head
-has to open 4 to 5 mm. One key of the gold angled plate, where that bridge also twists 9°,
-comes to about 51 MPa and is named in a warning, as any key failing a check is.
+its hole's wall. On both scans tried, for three plates each, the rest of the plate stays
+0.4 mm or more off the keys and 1 mm off the head, the pins 0.13 mm or more off their holes'
+walls; the head has to open 4 to 5 mm. Any key failing a check is named in a warning.
+
+**Will a key hold?** Each B key is solved for its stress by finite elements, as printed, with
+3000 N on the post, a very hard one-handed squeeze: the head bearing on the key's two seats
+as measured, then on one edge of them only, as a head flatter or rounder than measured would.
+A printed key cracks where it is pulled apart across the fold, between its pins, so that is
+the tension read; the figures carry a 1.35 allowance for the voxel mesh, which reads low.
+Its resin is taken at its strength after the sterilisation chosen under **Strength of the
+keys**: DentaGUIDE measured 33.3 MPa as printed, 37.5 MPa after steam at 134 °C and 48.7 MPa
+at 121 °C (the heat finished its cure); a resin nobody has measured after steam is taken at
+70% of its printed figure, what Loctite MED413 kept; or enter what your own test bars broke
+at. A key is wanted to take three times its tension, and not to crack below 5000 N, two hands
+on the handles. On the test plates in DentaGUIDE steamed at 134 °C, the keys take 2.2 to 3.5
+times their tension and the first would crack at about 3.1 kN: several fall short. The table
+says which, names a sterilisation and the resins in the list that would hold them all, and
+otherwise asks you to squeeze each key only until the plate lies flat on it, and no harder.
+The keys cannot simply be made bigger: the head's arch sets their size. The model is linear;
+squeeze a printed key to breaking on the bench to know.
 
 A plan on a real jaw turns a little at every bridge, so its turns are gathered into as few
 bends as keep every hole within 0.25 mm of the plan off the bone, and within 0.8 mm along
@@ -752,16 +794,20 @@ template or wire kit has nothing for a key to stop and the app says so, keeping 
 bench steps. **Rehearse the bends on the keys** in **5 · Plate** shows each step on screen
 first: the plate at that step, its key, and the bender's head.
 
-The file is ready to print: each B key lies on its side and each A key flat, on rods and a
-raft, laid out on your printer's bed, on as many beds as they need. The faces the plate lies
-on then stand upright, with no stair-stepping, and rods touch only the flat side. The folder
-beside it has each key alone, for a slicer's own supports.
+The file is ready to print: every key lies on its flat side on the bed, laid out on as many
+beds as they need, with no supports. That is its lowest way up, so the quickest to print, and
+the faces the plate lies on stand upright, with no stair-stepping. Print it as it is, or let
+your printer's software lift the keys and add its own supports, keeping each on its side.
+The folder beside it has each key alone, in the same pose.
 
 **Print the fit test first** (`-fit-test.stl`). It has a key for a known 15° bend on this
 plate, a gauge to lay on the plate after release, and a tab with pins of 0.05, 0.10 and
 0.15 mm play per side. Set **Pin play** to the tightest that goes in a real hole by hand.
 If the plate springs back short of the gauge, raise **Extra overbend** by what is missing.
-Both are under **Fit of the keys**. Squeeze the same way each time: how hard you squeeze at
+Both are under **Fit of the keys**. Before that, colour the underside of the bender's head
+with a felt-tip and squeeze the test key gently in it, with no plate: the colour should come
+off on the key's two raised seats, one either side of the middle, and not on the middle or
+the ends. If it does not, measure the head again. Squeeze the same way each time: how hard you squeeze at
 the stop changes the springback a little, and the fit test calibrates yours.
 
 **Your bender's head** in **7 · Export** holds the measurements a key is made to. Those
@@ -772,17 +818,42 @@ in the head does.
 
 ### Print a jaw for a smaller printer
 
-Select **7 · Export → Prepare mandible print kit**. Choose the separated or
-reconstructed model, a printer or custom X/Y/Z build volume, and the patient
-side to protect. With a planned resection the app can infer the working side.
-The original single-STL exports remain available. The Asiga MAX, MAX X35, PRO 4K and
-ULTRA are among the printers, with their published build volumes.
+Select **7 · Export → Prepare mandible print kit**. Choose the separated or reconstructed
+model, a printer or a custom X/Y/Z build volume (the Asiga MAX, MAX X35, PRO 4K and ULTRA are
+among the printers, with their published build volumes), and:
 
-The whole jaw is tried at actual size first. If it does not fit, it is cut along
-the arch into parts. The stretch that matters stays whole in one part: the working
-side and the resection on it (plus 6 mm), or, on a printer too small for a whole
-side, the resection and 25 mm of bone either side of it. If even that cannot fit,
-the app says so and writes nothing.
+- **Keep whole in the main part:** what is planned (the resection and the plate, with 6 mm
+  to spare), the front of the jaw, the left or the right side, or nothing in particular. No
+  cut goes into it. The main part lies with its outer face turned up (within 40°), so the face
+  the plate goes on prints as a top surface, with no supports on it; where it cannot lie so
+  on this printer, the kit says so.
+- **Split for** the quickest print, or the fewest parts. A resin printer takes as long as the
+  tallest part on the build is high, whatever lies beside it. The quickest print cuts the jaw
+  into parts that each lie low and share builds where they fit; the fewest parts stands a
+  part up if that keeps it whole. On a test jaw 108 x 80 x 60 mm on an Asiga MAX, the fewest
+  is 2 parts, one standing 60 mm high, about 233 min; the quickest is 3 parts, none over
+  31 mm, on 2 builds, about 162 min. A joint is counted as 10 minutes' work, so the jaw is not
+  cut for less. On a small bed the split saves less: on an Asiga MAX (119 x 67 mm) a part
+  holding the front of a whole adult jaw may only fit standing up, nearly as tall as the
+  printer takes, and cutting the front as well only adds builds. A larger bed takes the jaw
+  lying down. The time also goes with the number of layers, so a thicker layer, where your
+  resin has a profile for one, saves time on any split.
+- **Inside:** solid; honeycomb, an open gyroid lattice of 6 mm cells inside a 2.5 mm wall;
+  or hollow, the wall alone. Both keep the joints solid (the socket and 3 mm past its floor,
+  the plug and 10 mm behind its face) and have two 3 mm drain holes from each cavity, straight
+  down from its lowest places as the part lies, for the resin to run out; a pocket too small
+  to drain is left solid. On the test kit, hollow parts took about 55% of the resin.
+
+The whole jaw is tried at actual size first, and kept whole if that prints quickest. If it does
+not fit, or prints quicker in parts, it is cut along the arch. If the part to keep whole cannot
+fit, the app says so and writes nothing.
+
+**No supports.** Every part is exported lying on the bed in its lowest way up (or one within
+1.5 mm that suits its joints better: a plug standing up, a socket not opening down), with no
+supports: your printer's software adds its own, as short as it can. `build-NN.stl` are the
+builds, the parts laid out on the bed together; `part-NN.stl` each part alone, in the same
+pose. The time given is an estimate, at about 2.5 min per mm of height plus 5 mm for supports;
+your printer's software gives the real one.
 
 **The joint.** Parts meet on a flat face. One carries on past it as a long plug, the jaw's
 own section drawn in by a wall of bone, and the other has the socket that plug fills, its
@@ -790,18 +861,8 @@ sides leaning 2° so it finds its way in. There is one way in, it cannot turn, a
 faces take what presses the parts together. The place to split, the length of the plug
 (16, 12 or 9 mm), the wall (2 or 1.5 mm) and a lean of the axis of up to 14° are all
 searched for the strongest joint this jaw allows, and the plug goes on the part further
-from the working section. `assembly.json` records each joint's section and strength, with
+from the main part. `assembly.json` records each joint's section and strength, with
 that of the whole jaw beside it. A drop of glue on the faces makes the joint permanent.
-
-**Ready to print.** `part-NN-ready-to-print.stl` is the part with its support rods and raft,
-all one file, for the printer's own software as it stands: place it on the plate and add
-no more supports. `part-NN.stl` is the part alone at the same coordinates. Rods are placed
-under every lowest point first and then under what is too flat to build by itself, tied
-together where tall, and narrow to a point that snaps off. The part holding the resection
-lies with the outer face at the resection upward, so that face is finished as a top
-surface: print it at your machine's finest layer height. No rod touches the outer face of
-the working section, comes within 8 mm of the resection, or touches a joint's flat faces,
-plug or socket.
 
 A split kit includes `fit-test.stl`: this kit's most slender joint, short, in its real
 section, at 0.10, 0.15 and 0.20 mm clearance (only the middle one on a bed too small for
@@ -819,8 +880,8 @@ Presets are published nominal build volumes. Use **Custom** for a smaller usable
 
 ### The plate catalogue is yours to correct
 
-The plate library (`mandiplan/data/plates`) is generic, dimensioned from
-published size classes, and every plate says so. Its working limits — how far a
+Each plate in the library (`mandiplan/data/plates`) says where its dimensions came
+from; correct an entry from the plate you hold. Its working limits — how far a
 bridge may be bent, how tight a radius the alloy takes — are derived from the
 alloy's rated ductility and the bridge between two screw seats, not from any
 manufacturer's rating.
@@ -937,30 +998,30 @@ plan a fibula graft from a leg CT, make and check its cutting guide, export.
   at its widest, not at its top, can be handed to the skull.
 - A thick-slice CT's metal artefact can leave small streak remnants on the
   crowns nearest the metal.
-- The plate library is generic. Its dimensions come from published size
-  classes, not from any manufacturer, and nothing in the application knows the
-  real bending characteristics of the plate in your hand.
+- The plates are modelled from their makers' drawings, not their CAD, and nothing in
+  the application knows the real bending characteristics of the plate in your hand.
 - The bend keys have not been printed or used with a real plate and bender, nor the
-  print kit's joints or rods printed. Each comes with a test print. The 329.142's head is
-  estimated from one photograph, and each key's press check is geometry and a beam
-  calculation, not a physical test: it cannot certify the force, the springback or the
-  finished bend. Which of the 329.142's heads makes in-plane bends is not known here.
+  print kit's joints printed. Each comes with a test print. The 329.142's head is
+  estimated from one photograph. Each key's press check is geometry, and its strength a
+  linear finite-element model on a voxel mesh, not a physical test: neither can certify the
+  force, the springback, the finished bend or the strength. Which of the 329.142's heads
+  makes in-plane bends is not known here.
 - The plate's course from the condylar neck follows the practice this app was asked to
   follow. The literature found supports the inferior and posterior borders and the screw
   counts, for fractures, not this course as a rule for resections.
 - A joint between printed parts is weaker than the bone it replaces: in a slim jaw its
   section modulus is about a fifth to a quarter of the whole jaw's there. Support the part
   being pressed on, or glue the faces.
-- Rods do not reach every surface turned to the plate on a part as curved as a jaw:
-  `assembly.json` gives the share they hold, about 85 to 98% on the scans tried.
+- A print kit's time is estimated from the parts' heights alone. The printer's software
+  places the supports: on the main part they go under the inner face, but on the other parts
+  they may land on the outer face.
 - **The fibula planning has only been run on synthetic legs.** No real leg CT has
   been through it, and the cutting guide has not been printed or used. Its checks
   are geometry on the bone as the scan has it: they cannot show how the guide
   seats on bone with its soft tissue, or how a blade bends.
 - The fibula's lateral side is taken as the patient's, as BoneReconstructionPlanner
   takes it. A leg turned out in the scanner turns it; *Turn about its line* corrects it.
-- Not planned yet: plate holes drilled through the fibula guide, a cutting guide
-  for the mandible, the skin paddle and its perforators, a fibula shaped for the
+- Not planned yet: a cutting guide for the mandible, the skin paddle and its perforators, a fibula shaped for the
   condyle, a double-barrel fibula.
 - The resins in reach of an Asiga printer (DentaGUIDE) are labelled for dental
   surgical guides; a guide for a bone saw is outside that labelling.

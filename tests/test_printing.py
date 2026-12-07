@@ -1,4 +1,5 @@
-"""The print kit: parts that fit the printer, join by plug and socket, come on rods, and spare the working section."""
+"""The print kit: parts that fit the printer, join by plug and socket, lie low for a quick print, and spare
+the main part."""
 
 import json
 
@@ -70,16 +71,15 @@ def volume(mesh):
 
 
 def split_kit(tmp_path, surface=None, **options):
-    options.setdefault("supports", False)
     paths = export_print_kit(
-        tmp_path, surface or box(), (84, 52, 76), working_side="left", cut_points=[(30, 0, 0)], **options
+        tmp_path, surface or box(), (84, 52, 76), keep_whole="left", cut_points=[(30, 0, 0)], **options
     )
     folder = paths[0].parent
     return folder, json.loads((folder / "assembly.json").read_text())
 
 
 def test_a_large_printer_gets_one_piece_and_the_whole_jaw(tmp_path):
-    paths = export_print_kit(tmp_path, box(), PRINTERS["Original Prusa MINI+"], supports=False)
+    paths = export_print_kit(tmp_path, box(), PRINTERS["Original Prusa MINI+"])
     spec = json.loads((paths[0].parent / "assembly.json").read_text())
     assert len(spec["parts"]) == 1 and not spec["joins"]
     mesh = load_stl(paths[0].parent / spec["parts"][0]["file"])
@@ -340,8 +340,8 @@ def test_no_seam_enters_the_working_side_or_comes_near_the_resection(tmp_path):
     x = spec["joins"][0]["centre_mm"][0]
     # Patient left is +x, and that is the side named: the cut is on the other.
     assert x < 0.0
-    assert spec["working_side"] == "left"
-    assert spec["whole_working_side_in_one_part"]
+    assert spec["kept_whole"] == "left"
+    assert spec["all_of_it_kept_whole"]
 
 
 def test_on_a_small_printer_the_resected_section_still_stays_whole(tmp_path):
@@ -355,16 +355,16 @@ def test_on_a_small_printer_the_resected_section_still_stays_whole(tmp_path):
     triangles.Update()
     # The working side alone is 85 mm: the bed holds 70.
     paths = export_print_kit(
-        tmp_path, triangles.GetOutput(), (74, 52, 76), working_side="left",
-        cut_points=[(30, 0, 0), (45, 0, 0)], supports=False,
+        tmp_path, triangles.GetOutput(), (74, 52, 76), keep_whole="left",
+        cut_points=[(30, 0, 0), (45, 0, 0)],
     )
     spec = json.loads((paths[0].parent / "assembly.json").read_text())
-    assert not spec["whole_working_side_in_one_part"]
+    assert not spec["all_of_it_kept_whole"]
     assert len(spec["parts"]) >= 3
     for joint in spec["joins"]:
         x = joint["centre_mm"][0]
         assert not 30.0 - 6.0 < x < 45.0 + 6.0, "no cut through the section or against it"
-    assert "cannot hold the whole working side" in (paths[0].parent / "PRINT-AND-ASSEMBLE.txt").read_text()
+    assert "cannot hold all of" in (paths[0].parent / "PRINT-AND-ASSEMBLE.txt").read_text()
     # And the two cuts of the resection are in one part.
     holding = [p for p in spec["parts"] if p["holds_resection"]]
     assert len(holding) == 1
@@ -377,98 +377,168 @@ def test_a_hollow_bone_is_solid_at_its_joints(tmp_path):
     assert total == pytest.approx(110 * 28 * 25, rel=0.03)
 
 
-def test_the_resection_side_faces_up_with_rods_off_the_working_surface(tmp_path):
+def _arch(radius=50.0, spread=80.0, depth=None):
+    """An arch curve round the origin; ``depth`` makes it deeper than round, as a jaw is."""
     from mandiplan.geometry import cpr
     from mandiplan.geometry.spline import ArchCurve
-    from mandiplan.render import supports as rods
 
-    # A curved jaw with its arch curve, so it has an outer face to keep clear.
-    theta = np.radians(np.linspace(-80.0, 80.0, 9))
-    frames = cpr.build_frames(ArchCurve(np.column_stack([50 * np.sin(theta), -50 * np.cos(theta), np.zeros(9)])), 0.5)
+    theta = np.radians(np.linspace(-spread, spread, 9))
+    deep = radius if depth is None else depth
+    return cpr.build_frames(
+        ArchCurve(np.column_stack([radius * np.sin(theta), -deep * np.cos(theta), np.zeros(9)])), 0.5
+    )
+
+
+def _wall(frames, height=30.0, thickness=10.0, ramus=60.0, step=0.6):
+    """A jaw-like wall along the arch: much taller than it is thick, as a jaw is, and
+    taller still at its two ends, where a jaw's rami rise."""
+    from vtkmodules.util.numpy_support import numpy_to_vtk
+
+    lo = frames.points.min(axis=0) - np.array([thickness, thickness, 0.5 * height]) - 2.0
+    hi = frames.points.max(axis=0) + np.array([thickness, thickness, ramus - 0.5 * height]) + 2.0
+    xs, ys, zs = (np.arange(lo[i], hi[i] + step, step) for i in range(3))
+    yy, xx = np.meshgrid(ys, xs, indexing="ij")
+    flat = np.column_stack([xx.ravel(), yy.ravel()])
+    curve = frames.points[::2, :2]
+    gaps = np.linalg.norm(flat[:, None, :] - curve[None, :, :], axis=2)
+    across = gaps.min(axis=1).reshape(yy.shape)
+    at = frames.s[::2][np.argmin(gaps, axis=1)].reshape(yy.shape)
+    end = np.minimum(at, frames.length_mm - at) < 0.2 * frames.length_mm
+    top = np.where(end, ramus - 0.5 * height, 0.5 * height)
+    z = zs[:, None, None]
+    field = np.maximum(np.maximum(across[None, :, :] - 0.5 * thickness, -0.5 * height - z), z - top[None, :, :])
+    image = vtk.vtkImageData()
+    image.SetDimensions(len(xs), len(ys), len(zs))
+    image.SetSpacing(step, step, step)
+    image.SetOrigin(*lo)
+    image.GetPointData().SetScalars(numpy_to_vtk(field.ravel().astype(np.float32), deep=True))
+    contour = vtk.vtkFlyingEdges3D()
+    contour.SetInputData(image)
+    contour.SetValue(0, 0.0)
+    contour.Update()
+    out = vtk.vtkPolyData()
+    out.DeepCopy(contour.GetOutput())
+    return out
+
+
+def test_the_main_part_lies_with_its_outer_face_up(tmp_path):
+    # A curved jaw with its arch curve, so it has an outer face.
+    frames = _arch()
     jaw = _tube(frames, 9.0)
     site = frames.points[frames.index_of(0.25 * frames.length_mm)]
-    paths = export_print_kit(
-        tmp_path, jaw, PRINTERS["Original Prusa MINI+"], working_side="auto", cut_points=[site], frames=frames
-    )
+    paths = export_print_kit(tmp_path, jaw, PRINTERS["Asiga MAX"], keep_whole="auto", cut_points=[site], frames=frames)
     folder = paths[0].parent
     spec = json.loads((folder / "assembly.json").read_text())
-    part = spec["parts"][0]
-    assert part["holds_resection"] and part["support_rods"] >= 3
-    ready, model = load_stl(folder / part["ready_to_print_file"]), load_stl(folder / part["file"])
-    assert model.GetBounds()[4] == pytest.approx(rods.lift_mm())
-    assert ready.GetBounds()[4] == pytest.approx(0.0, abs=1e-5), "the raft is on the plate"
-    assert ready.GetNumberOfCells() > model.GetNumberOfCells()
-    # The part in the ready file is just where it is in the model file.
-    for axis in (0, 1, 5):
-        assert abs(ready.GetBounds()[axis]) >= abs(model.GetBounds()[axis]) - 3.0
-    assert ready.GetBounds()[5] == pytest.approx(model.GetBounds()[5])
-
-    matrix = np.array(part["world_to_print"])
-    site_print = matrix[:3, :3] @ site + matrix[:3, 3]
-    tips = np.array(part["rod_contacts_print_mm"])
-    assert np.min(np.linalg.norm(tips - site_print, axis=1)) >= 8.0
-
-    # The jaw's outer face at the resection looks up, away from the bed.
-    centre = frames.points.mean(axis=0)
-    outward = site - centre
+    main = [part for part in spec["parts"] if part["main_part"]]
+    assert len(main) == 1 and main[0]["holds_resection"]
+    matrix = np.array(main[0]["world_to_print"])
+    # The arch is round about the origin: its outer face at the site faces away from it.
+    outward = site.copy()
     outward[2] = 0.0
     outward /= np.linalg.norm(outward)
-    assert matrix[:3, :3][2] @ outward > 0.6
-
-    # No rod on the outer face of the working stretch.
-    back = np.linalg.inv(matrix)
-    world = tips @ back[:3, :3].T + back[:3, 3]
-    guard = spec["kept_whole_arc_mm"]
-    nearest = np.argmin(np.linalg.norm(world[:, None] - frames.points[None], axis=2), axis=1)
-    arcs = frames.s[nearest]
-    rel = world - frames.points[nearest]
-    rel[:, 2] = 0.0
-    outside = frames.points[nearest] - centre
-    outside[:, 2] = 0.0
-    facing_out = np.einsum("ij,ij->i", rel, outside) > 0.0
-    assert not np.any(facing_out & (arcs >= guard[0]) & (arcs <= guard[1]))
+    assert main[0]["outer_face_up"]
+    assert matrix[:3, :3][2] @ outward > 0.7
+    assert "Part " in (folder / "PRINT-AND-ASSEMBLE.txt").read_text()
 
 
-def test_every_part_comes_ready_to_print_within_the_bed(tmp_path):
-    from mandiplan.render import supports as rods
-
+def test_every_part_and_every_build_lies_on_the_bed_with_no_supports(tmp_path):
     bed = np.array([84.0, 52.0, 76.0])
-    folder, spec = split_kit(tmp_path, supports=True)
-    assert len(spec["parts"]) == 2
-    for part in spec["parts"]:
-        ready = load_stl(folder / part["ready_to_print_file"])
-        bounds = np.array(ready.GetBounds()).reshape(3, 2)
+    folder, spec = split_kit(tmp_path)
+    for item in spec["parts"] + spec["builds"]:
+        mesh = load_stl(folder / item["file"])
+        bounds = np.array(mesh.GetBounds()).reshape(3, 2)
         assert np.all(bounds[:, 0] >= -1e-4) and np.all(bounds[:, 1] <= bed + 1e-4)
-        assert bounds[2, 0] == pytest.approx(0.0, abs=1e-5)
-        model = load_stl(folder / part["file"])
-        assert model.GetBounds()[4] == pytest.approx(rods.lift_mm())
-        assert closed(model)
-        assert part["support_rods"] >= 3
-        assert 0.0 < part["downward_surfaces_held_share"] <= 1.0
-    assert "ready-to-print" in (folder / "PRINT-AND-ASSEMBLE.txt").read_text()
+        assert bounds[2, 0] == pytest.approx(0.0, abs=1e-5), "straight on the plate: the printer adds supports"
+    # Every part is on one build or another, once.
+    held = sorted(i for build in spec["builds"] for i in build["parts"])
+    assert held == list(range(1, len(spec["parts"]) + 1))
+    # The builds hold the same solids as the parts.
+    parts = sum(volume(load_stl(folder / p["file"])) for p in spec["parts"])
+    builds = sum(volume(load_stl(folder / b["file"])) for b in spec["builds"])
+    assert builds == pytest.approx(parts, rel=1e-4)
+    assert "No supports are added" in (folder / "PRINT-AND-ASSEMBLE.txt").read_text()
 
 
-def test_no_rod_touches_a_joints_faces_or_goes_into_its_socket(tmp_path):
-    folder, spec = split_kit(tmp_path, supports=True)
+def test_splitting_for_the_quickest_print_lays_the_parts_lower(tmp_path):
+    """A jaw is far taller than it is thick, its rami taller still, and it curves: whole
+    it lies high; cut shorter, each part lies on its outer face and the print is quicker."""
+    frames = _arch(depth=85.0)
+    jaw = _wall(frames)
+    found = {}
+    for split in ("parts", "time"):
+        where = tmp_path / split
+        where.mkdir()
+        paths = export_print_kit(where, jaw, PRINTERS["Asiga MAX"], keep_whole="none", frames=frames, split_for=split)
+        spec = json.loads((paths[0].parent / "assembly.json").read_text())
+        tallest = max(part["size_mm"][2] for part in spec["parts"])
+        found[split] = (spec["estimated_print_minutes"], tallest, len(spec["parts"]))
+    assert found["time"][0] < found["parts"][0]
+    assert found["time"][1] < found["parts"][1] - 3.0
+    assert found["time"][2] >= found["parts"][2]
+
+
+def test_the_front_or_the_plate_can_be_kept_whole(tmp_path):
+    frames = _arch(depth=85.0)  # too deep for the bed whole, so it is split
+    jaw = _wall(frames)
+    front = tmp_path / "front"
+    front.mkdir()
+    paths = export_print_kit(front, jaw, PRINTERS["Asiga MAX"], keep_whole="front", frames=frames, midline_x=0.0)
+    spec = json.loads((paths[0].parent / "assembly.json").read_text())
+    middle = frames.s[np.argmin(np.abs(frames.points[:, 0]))]
+    a, b = spec["kept_whole_arc_mm"]
+    # The run is read at stations a millimetre apart.
+    assert a <= middle - 25.0 + 0.5 and b >= middle + 25.0 - 0.5
+    for joint in spec["joins"]:
+        assert not a < joint["arc_position_mm"] < b
+    main = [part for part in spec["parts"] if part["main_part"]]
+    assert len(main) == 1 and main[0]["arc_from_mm"] is not None
+
+    # The plate's holes, on one side: its run stays whole.
+    plate = tmp_path / "plate"
+    plate.mkdir()
+    holes = frames.points[[frames.index_of(s) for s in np.linspace(20.0, 60.0, 6)]]
+    paths = export_print_kit(plate, jaw, PRINTERS["Asiga MAX"], keep_whole="auto", plate_points=holes, frames=frames)
+    spec = json.loads((paths[0].parent / "assembly.json").read_text())
+    for joint in spec["joins"]:
+        assert not 20.0 - 6.0 < joint["arc_position_mm"] < 60.0 + 6.0
+
+
+@pytest.mark.parametrize("fill", ["hollow", "honeycomb"])
+def test_a_honeycombed_or_hollow_part_keeps_a_wall_drains_and_is_solid_at_its_joints(tmp_path, fill):
+    (tmp_path / "solid").mkdir()
+    (tmp_path / fill).mkdir()
+    solid_folder, solid = split_kit(tmp_path / "solid")
+    folder, spec = split_kit(tmp_path / fill, fill=fill)
+    assert len(spec["parts"]) == len(solid["parts"])
+    kept, whole_volume = 0.0, 0.0
+    for part, whole in zip(spec["parts"], solid["parts"]):
+        mesh = load_stl(folder / part["file"])
+        assert closed(mesh)
+        kept += volume(mesh)
+        whole_volume += volume(load_stl(solid_folder / whole["file"]))
+        assert volume(mesh) < 0.9 * volume(load_stl(solid_folder / whole["file"])), "each part saves resin"
+        # The inside reaches the outside through the drain holes: one surface, not two.
+        regions = vtk.vtkPolyDataConnectivityFilter()
+        regions.SetInputData(mesh)
+        regions.SetExtractionModeToAllRegions()
+        regions.Update()
+        assert regions.GetNumberOfExtractedRegions() == 1
+    assert kept < (0.6 if fill == "hollow" else 0.75) * whole_volume, "resin saved"
+    # Solid along the joint: behind the face and right up the plug.
     joint = spec["joins"][0]
     centre, along = np.array(joint["centre_mm"]), np.array(joint["cut_normal"])
-    for part in spec["parts"]:
-        tips = np.array(part["rod_contacts_print_mm"])
-        back = np.array(part["print_to_world"])
-        world = tips @ back[:3, :3].T + back[:3, 3]
-        past = (world - centre) @ along
-        assert np.abs(past).min() > 1.0
-        # In line with the socket means inside it, on the part that has it.
-        across = (world - centre) - np.outer(past, along)
-        inner = np.max(np.abs(across), axis=1) < 8.0
-        into = along if joint["plug_on"] == "lower-numbered part" else -along
-        depth = (world - centre) @ into
-        assert not np.any(inner & (depth > 0.0) & (depth < joint["plug_length_mm"] + 1.0))
+    plug_side = 0 if joint["plug_on"] == "lower-numbered part" else 1
+    towards = along if plug_side == 0 else -along
+    inside = vtk.vtkImplicitPolyDataDistance()
+    inside.SetInput(_in_patient(folder, spec["parts"][plug_side]))
+    for t in np.linspace(-8.0, joint["plug_length_mm"] - 1.0, 12):
+        assert inside.EvaluateFunction(tuple(centre + t * towards)) < -0.5
+    assert "Drain holes" in (folder / "PRINT-AND-ASSEMBLE.txt").read_text()
 
 
 def test_each_export_is_a_new_folder(tmp_path):
-    first = export_print_kit(tmp_path, box(), (180, 180, 180), supports=False)[0].parent
-    second = export_print_kit(tmp_path, box(), (180, 180, 180), supports=False)[0].parent
+    first = export_print_kit(tmp_path, box(), (180, 180, 180))[0].parent
+    second = export_print_kit(tmp_path, box(), (180, 180, 180))[0].parent
     assert first != second and first.is_dir() and second.is_dir()
 
 
@@ -476,14 +546,14 @@ def test_a_printer_too_small_for_the_working_side_is_told_so_and_writes_nothing(
     keep = tmp_path / "kept.txt"
     keep.write_text("mine")
     with pytest.raises(ValueError, match="larger printer"):
-        export_print_kit(tmp_path, box(), (30, 30, 30), working_side="left", cut_points=[(30, 0, 0)], supports=False)
+        export_print_kit(tmp_path, box(), (30, 30, 30), keep_whole="left", cut_points=[(30, 0, 0)])
     assert sorted(p.name for p in tmp_path.iterdir()) == ["kept.txt"]
     assert keep.read_text() == "mine"
 
 
-def test_a_split_without_a_side_asks_for_one(tmp_path):
-    with pytest.raises(ValueError, match="working side"):
-        export_print_kit(tmp_path, box(), (84, 52, 76), supports=False)
+def test_a_split_with_nothing_planned_asks_what_to_keep_whole(tmp_path):
+    with pytest.raises(ValueError, match="what to keep whole"):
+        export_print_kit(tmp_path, box(), (84, 52, 76))
 
 
 def test_bad_settings_are_refused(tmp_path):
@@ -492,7 +562,11 @@ def test_bad_settings_are_refused(tmp_path):
     with pytest.raises(ValueError):
         export_print_kit(tmp_path, box(), (180, 180, 180), clearance_mm=5.0)
     with pytest.raises(ValueError):
-        export_print_kit(tmp_path, box(), (180, 180, 180), working_side="both")
+        export_print_kit(tmp_path, box(), (180, 180, 180), keep_whole="both")
+    with pytest.raises(ValueError):
+        export_print_kit(tmp_path, box(), (180, 180, 180), fill="glass")
+    with pytest.raises(ValueError):
+        export_print_kit(tmp_path, box(), (180, 180, 180), split_for="slow")
 
 
 def test_a_split_kit_comes_with_a_fit_test_to_print_first(tmp_path):
@@ -513,7 +587,7 @@ def test_a_split_kit_comes_with_a_fit_test_to_print_first(tmp_path):
     assert "fit-test.stl" in text and "Joint clearance" in text
     assert spec["fit_test_clearances_mm"] == [FIT_TEST_CLEARANCES_MM[1]]
     # One part, nothing to connect, no test print.
-    paths = export_print_kit(tmp_path, box(), (180, 180, 180), supports=False)
+    paths = export_print_kit(tmp_path, box(), (180, 180, 180))
     assert not (paths[0].parent / "fit-test.stl").exists()
 
 

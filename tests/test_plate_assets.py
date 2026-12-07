@@ -57,21 +57,22 @@ def test_every_asset_declares_provenance_and_licence(catalogue):
         assert asset.licence.strip(), asset.id
 
 
-def test_every_shipped_asset_is_labelled_generic(catalogue):
-    """Nothing shipped in this repository may claim to be a real implant: the
-    generic library says so, and a plate modelled on a manufacturer's range
-    says where its dimensions came from."""
+def test_every_shipped_asset_says_what_it_is(catalogue):
+    """Nothing shipped in this repository may claim to be a manufacturer's CAD:
+    each plate is modelled on one maker's plate from its published drawings,
+    or measured from the plate in hand, and says which, and where its
+    dimensions came from."""
     for asset in catalogue:
         assert not asset.exact, asset.id
+        assert asset.brand != "Generic", asset.id
         expected = (
-            plate_assets.GENERIC_LABEL if asset.brand == "Generic"
-            else plate_assets.MEASURED_LABEL if "in hand" in asset.brand
+            plate_assets.MEASURED_LABEL if "in hand" in asset.brand
             else plate_assets.MODELLED_LABEL
         )
         assert asset.status_label == expected, asset.id
-        assert expected in "\n".join(asset.summary_lines())
-        if asset.brand != "Generic":
-            assert asset.dimension_sources, asset.id
+        text = "\n".join(asset.summary_lines())
+        assert expected in text and asset.notice in text, asset.id
+        assert asset.dimension_sources, asset.id
 
 
 def test_an_exact_claim_without_provenance_is_refused():
@@ -160,59 +161,108 @@ def test_genus_equals_the_hole_count(catalogue):
         )
 
 
-def test_a_plate_is_not_a_rectangle(catalogue):
-    """A reconstruction bar: full width at every hole, notched between them.
+def _entry(asset_id):
+    return next(e for e in json.loads((plate_assets.DATA_DIR / "plates.json").read_text())["plates"]
+                if e["id"] == asset_id)
 
-    A swept ribbon has one width everywhere; a chain of washers has deep
-    waists everywhere. A real bar has straight parallel edges at its full
-    width through each screw hole, and loses exactly two notch depths at each
-    notch, where it is meant to bend.
-    """
-    asset = asset_by_id("generic-recon-2.4-lp-12h")
+
+def _width_at(points, x):
+    near = np.abs(points[:, 0] - x) < 0.25
+    return float(np.ptp(points[near, 1]))
+
+
+def test_a_plate_is_not_a_rectangle(catalogue):
+    """Round lobes about each hole and a waist between them, as the maker
+    draws them; or, on a bar of square segments, full width at every hole and
+    two notches' depth less between them, where it is meant to bend."""
+    asset = asset_by_id("levelone-reconstruction-plate-2-7-3-straight-n-0-12h")
     mesh = load_asset_mesh(asset)
     xs = np.asarray(asset.hole_centres_mm)[:, 0]
-
-    def width_at(x):
-        near = np.abs(mesh.points[:, 0] - x) < 0.25
-        return float(np.ptp(mesh.points[near, 1]))
-
+    waist = _entry(asset.id)["lobe_waist_mm"]
     for x in xs:
-        assert width_at(x) == pytest.approx(asset.width_mm, abs=0.1), x
-
-    entry = next(e for e in json.loads(
-        (plate_assets.DATA_DIR / "plates.json").read_text())["plates"]
-        if e["id"] == asset.id)
-    notch = entry["notch"]["depth_mm"]
+        assert _width_at(mesh.points, x) == pytest.approx(asset.width_mm, abs=0.1), x
     for a, b in zip(xs[:-1], xs[1:]):
-        assert width_at((a + b) / 2) == pytest.approx(
-            asset.width_mm - 2 * notch, abs=0.12
-        )
+        assert _width_at(mesh.points, (a + b) / 2) == pytest.approx(waist, abs=0.12)
+
+    square = asset_by_id("synthes-angled-square-left-24h")
+    mesh = load_asset_mesh(square)
+    centres = np.asarray(square.hole_centres_mm)
+    notch = _entry(square.id)["notch"]["depth_mm"]
+    # The body's run, along x in the asset's frame: the holes on its axis.
+    run = np.flatnonzero(np.abs(centres[:, 1]) < 0.05)
+    assert len(run) >= 10
+    xs = centres[run, 0]
+    inside = (mesh.points[:, 0] > xs.min() - 1.0) & (mesh.points[:, 0] < xs.max() + 1.0)
+    body = mesh.points[inside]
+    for x in xs[1:-1]:
+        assert _width_at(body, x) == pytest.approx(square.width_mm, abs=0.15), x
+    for a, b in zip(xs[1:-2], xs[2:-1]):
+        assert _width_at(body, (a + b) / 2) == pytest.approx(square.width_mm - 2 * notch, abs=0.15)
+
+
+def _printed(length_mm):
+    """A length as a catalogue prints it: to the millimetre, a half up."""
+    return int(np.floor(length_mm + 0.5 + 1e-9))
+
+
+def _box_in_plane(asset, printed):
+    """The plate's bounding box in its own plane, turned to come nearest the
+    box the page prints for it (the drawing's own orientation), mm."""
+    points = load_asset_mesh(asset).points[:, :2]
+    best = None
+    for angle in np.radians(np.arange(0.0, 180.0, 0.25)):
+        c, s_ = np.cos(angle), np.sin(angle)
+        q = points @ np.array([[c, -s_], [s_, c]]).T
+        size = q.max(axis=0) - q.min(axis=0)
+        if best is None or np.abs(size - printed).sum() < np.abs(best - printed).sum():
+            best = size
+    return best
 
 
 def test_published_dimensions_are_what_is_built(catalogue):
-    """The figures the plates are drawn from, checked against the meshes."""
-    lp17 = asset_by_id("generic-recon-2.4-lp-17h")
-    # Conventional low-profile 2.4 reconstruction plate: 135 x 8 x 2.4 mm.
-    assert lp17.length_mm == pytest.approx(135.0, abs=1.5)
-    assert lp17.width_mm == pytest.approx(8.0)
-    assert lp17.thickness_mm == pytest.approx(2.4)
-    # Locking reconstruction plate 2.4: 2.5 mm thick, threaded holes.
-    lock = asset_by_id("generic-recon-2.4-lock-10h")
-    assert lock.thickness_mm == pytest.approx(2.5) and lock.locking
-    # 2.0 mm 4-hole miniplate: 26 x 4.3 x 1.0 mm.
-    mini = asset_by_id("generic-miniplate-2.0-4h-bridge")
-    assert mini.length_mm == pytest.approx(26.0, abs=0.5)
-    assert mini.width_mm == pytest.approx(4.3)
-    assert mini.thickness_mm == pytest.approx(1.0)
+    """The figures the makers print, checked against the meshes."""
+    # Medartis MODUS 2, p. 18: overall lengths of the straight 1.5 mm plates.
+    printed = {
+        "straight-4h": 34, "straight-6h": 52, "straight-16h": 142, "straight-21h": 187,
+        "straight-bar-12-4h": 37, "straight-bar-18-4h": 43, "straight-bar-12-6h": 55, "straight-bar-18-6h": 61,
+    }
+    for suffix, length in printed.items():
+        asset = asset_by_id(f"medartis-modus2-1-5-{suffix}")
+        assert _printed(asset.length_mm) == length, suffix
+        assert asset.thickness_mm == pytest.approx(1.5)
+        assert asset.hole_pitch_mm == pytest.approx(9.0)
+    # p. 19: the anatomical plates' outlines, in their own plane.
+    for suffix, (long, short) in {
+        "anatomical-lc-5-15-left-20h": (150, 60), "anatomical-lc-5-15-right-20h": (150, 60),
+        "anatomical-lcl-6-19-6-31h": (221, 60), "anatomical-3-6-left-9h": (61, 42),
+        "anatomical-3-6-right-9h": (61, 42),
+    }.items():
+        size = _box_in_plane(asset_by_id(f"medartis-modus2-1-5-{suffix}"), np.array([long, short]))
+        assert np.all(np.abs(size - [long, short]) < 1.0), (suffix, size)
+    # KLS Martin LevelOne 2.7 reconstruction plate, off its 1:1 drawing at the
+    # middle of the drawn line: lobe 7.8, waist 4.85, bore 2.95 mm, 3.0 mm thick.
+    recon = asset_by_id("levelone-reconstruction-plate-2-7-3-straight-n-0-12h")
+    assert recon.width_mm == pytest.approx(7.8, abs=0.06)
+    assert _entry(recon.id)["lobe_waist_mm"] == pytest.approx(4.85, abs=0.06)
+    assert recon.hole_diameter_mm == pytest.approx(2.95, abs=0.05)
+    assert recon.thickness_mm == pytest.approx(3.0)
+    # The angled plate in hand: 3.2 mm segments by caliper, 8.4 mm pitch, 7.4 mm wide.
+    square = asset_by_id("synthes-angled-square-left-24h")
+    assert square.thickness_mm == pytest.approx(3.2)
+    assert square.hole_pitch_mm == pytest.approx(8.4)
+    assert square.width_mm == pytest.approx(7.4)
     for asset in catalogue:
         assert asset.dimension_sources, asset.id
 
 
 def test_miniplates_and_primary_plates_are_not_load_bearing(catalogue):
+    thin = ("levelone-miniplate", "levelone-fracture-plate", "levelone-primary-reconstruction", "medartis-")
     for asset in catalogue:
-        if asset.family.startswith(("generic-miniplate", "generic-recon-1.5")):
+        if asset.family.startswith(thin):
             assert not asset.load_bearing, asset.id
             assert any("NOT load-bearing" in line for line in asset.summary_lines())
+        elif asset.family.startswith(("levelone-reconstruction-plate-2-7", "synthes-angled")):
+            assert asset.load_bearing, asset.id
 
 
 def test_the_mesh_has_the_thickness_it_claims(catalogue):
@@ -234,8 +284,10 @@ def test_hole_centres_are_a_pitch_apart(catalogue):
         flat = np.diff(np.asarray(asset.flat_hole_x_mm, dtype=float))
         if not len(flat):
             flat = np.full(len(spacing), asset.hole_pitch_mm)
-        if "bridged" not in asset.name and asset.brand == "Generic":
-            assert np.allclose(flat, asset.hole_pitch_mm, atol=1e-6), asset.id
+        # Every gap is the pitch, or longer: a bar, or the corner of an angled plate.
+        assert np.all(flat > 0.85 * asset.hole_pitch_mm), asset.id
+        if asset.brand == "Medartis MODUS 2":
+            assert np.all(np.min(np.abs(flat[:, None] - np.array([9.0, 12.0, 18.0])), axis=1) < 1e-6), asset.id
         # Preformed plates measure a chord across each pitch of arc, so the
         # straight-line spacing is a shade under the flat one.
         assert np.all(spacing <= flat + 1e-6), asset.id
@@ -268,7 +320,7 @@ def test_unit_names_convert_to_millimetres():
 
 def test_a_metre_authored_asset_loads_at_the_right_size(tmp_path, catalogue):
     """The fixture the units guard exists for."""
-    asset = asset_by_id("generic-recon-2.4-lp-8h")
+    asset = asset_by_id("levelone-reconstruction-plate-2-7-3-straight-n-0-8h")
     original = load_asset_mesh(asset)
     in_metres = _write_binary_stl(tmp_path / "metres.stl", original, scale=0.001)
 
@@ -294,7 +346,7 @@ def test_an_unsupported_format_is_refused(tmp_path):
 
 
 def test_obj_and_ply_round_trip(tmp_path, catalogue):
-    mesh = load_asset_mesh(asset_by_id("generic-recon-2.4-lp-8h"))
+    mesh = load_asset_mesh(asset_by_id("levelone-reconstruction-plate-2-7-3-straight-n-0-8h"))
 
     obj = tmp_path / "plate.obj"
     with obj.open("w") as handle:
@@ -358,7 +410,7 @@ def _rigid_case(asset_id: str, seed: int = 3):
 
 @pytest.mark.parametrize(
     "asset_id",
-    ["generic-recon-2.4-lp-12h", "generic-recon-2.4-body-12h", "generic-recon-2.4-angle-12h"],
+    ["levelone-reconstruction-plate-2-7-3-straight-n-0-12h", "levelone-reconstruction-plate-2-7-3-angled-n-n-60-8h", "medartis-modus2-1-5-anatomical-3-6-left-9h"],
 )
 def test_rigid_fit_recovers_a_known_transform(asset_id):
     _, _, fitted, rotation, translation = _rigid_case(asset_id)
@@ -368,7 +420,7 @@ def test_rigid_fit_recovers_a_known_transform(asset_id):
 
 
 def test_rigid_placement_preserves_the_plate_exactly():
-    asset, mesh, fitted, _, _ = _rigid_case("generic-recon-2.4-lp-12h")
+    asset, mesh, fitted, _, _ = _rigid_case("levelone-reconstruction-plate-2-7-3-straight-n-0-12h")
 
     before = hole_spacings_mm(asset.hole_centres_mm)
     after = hole_spacings_mm(fitted.hole_centres)
@@ -392,13 +444,13 @@ def test_rigid_placement_preserves_the_plate_exactly():
 
 
 def test_the_placement_is_a_rotation_not_a_reflection():
-    _, _, fitted, _, _ = _rigid_case("generic-recon-2.4-lp-12h")
+    _, _, fitted, _, _ = _rigid_case("levelone-reconstruction-plate-2-7-3-straight-n-0-12h")
     assert np.allclose(fitted.rotation @ fitted.rotation.T, np.eye(3), atol=1e-12)
     assert np.linalg.det(fitted.rotation) == pytest.approx(1.0, abs=1e-12)
 
 
 def test_screw_trajectories_start_at_the_fitted_hole_centres():
-    asset, _, fitted, _, _ = _rigid_case("generic-recon-2.4-lp-12h")
+    asset, _, fitted, _, _ = _rigid_case("levelone-reconstruction-plate-2-7-3-straight-n-0-12h")
     segments = fitted.screw_trajectories(length_mm=14.0)
     assert segments.shape == (asset.hole_count, 2, 3)
     assert np.allclose(segments[:, 0], fitted.hole_centres)

@@ -105,10 +105,14 @@ would have been wrong. One line each.
 
 ## Plate catalogue and bench steps
 
-- **The catalogue is data, not code, and is generic by size class.** No vendor
-  names, no part numbers, no dimensions presented as manufacturer
-  specifications. Publishing invented specifications as fact would be worse
-  than publishing none.
+- **The catalogue is data, not code, and every plate is a real one, modelled 1:1.**
+  The owner asked for the library to match the plates in hand. Each plate is a maker's
+  product, measured off drawings the maker publishes at a stated scale (KLS Martin
+  LevelOne at 1:1, Medartis MODUS 2 at 1:1 and 1:2, each drawing's size checked against
+  the length the page prints) or from the plate in hand, and says which. None is the
+  maker's CAD, and nothing says it is. A range whose drawings cannot be scaled
+  (MatrixMANDIBLE's are fitted to the page) is left out rather than guessed: an invented
+  dimension presented as a maker's would be worse than none. The generic plates went.
 - **`bend_warning_deg` and `min_bend_radius_mm` are working limits the user
   sets**, and are named and documented that way rather than as ratings.
 - **Fit is judged on screw purchase as well as length.** A plate long enough to
@@ -281,14 +285,41 @@ kit reports it rather than claim otherwise. An interlocking jigsaw joint was tri
 dropped at the owner's request. A half-lap was considered and is weaker than this for any
 section. Flat faces keep the jaw's length exact.
 
-## Support rods are in the part's own file
+## No supports from the app
 
-The owner asked for files ready for the printer. A resin printer needs a rod under each
-lowest point before anything else, or that layer starts from nothing, so those are placed
-first, by reading the part along vertical rays. Rods are simple closed shells overlapping the
-part, which printers' software accepts, not one watertight union: slicing them is not a problem
-and a boolean of hundreds of rods on a scan's mesh would be slow and fragile. The model alone
-is exported too, at the same coordinates.
+The kit used to come with its own rods and raft. The owner printed with it and found the
+printer's own software adds supports anyway, so the app's were of no use; and that a part
+filling the bed had to stand up on long supports, one taking three hours where its partner
+took one. So nothing the app exports has supports: every part, key and build lies on the bed
+in its lowest way up, and the printer's software adds its own.
+
+## The jaw is split for the quickest print
+
+A resin printer exposes a whole layer at once, so a build takes as long as its tallest part
+is high, however many parts lie beside it. The time is modelled as that height, plus 5 mm for
+supports, at 2.5 min per mm (a DLP printer at 50 micron layers), summed over the builds; the
+printer's own software gives the real figure. For each height a part may have, from the
+printer's own down to 15 mm, the jaw is split so that every part lies within it, the parts are
+packed onto builds, tallest together, and the split costing least is kept, a joint counted as
+10 minutes of work. "The fewest parts" tries the printer's full height only. On a test jaw too
+deep for an Asiga MAX's bed, the fewest is 2 parts and about 233 min; the quickest 3 parts on 2
+builds, about 162 min. On a real adult jaw on the same printer the quickest saved little over the
+owner's own two parts: a part holding the front of the jaw fits that bed only standing up, and
+more cuts only add builds. Letting the main part lie any way up gained nothing there, so the
+face-up rule below stays. The real savings on a small bed are a larger bed or thicker layers.
+
+The owner chooses what the main part keeps whole, the front among the choices: a case of
+theirs had its surgery at the front and nothing but left or right to choose. The main part
+lies with its outer face turned up, within 40 degrees, wherever the printer can take it so:
+that face, where the plate goes, then prints as a top surface with no supports on it. The cost
+is supports along its lower border instead, which a plate also touches; the face matters more.
+
+Honeycomb and hollow fills save resin on a big part, not time: a resin printer takes as long
+for a layer whatever is in it. The lattice is a gyroid, so its
+void is one open labyrinth that drains; walls are 2.5 mm; the joints stay solid, the socket's
+side to 3 mm past its floor and the plug's to 10 mm behind its face, where it is levered; each
+cavity gets two 3 mm drain holes from its lowest places as the part lies, and one too small to
+drain is left solid.
 
 ## The plate places itself
 
@@ -299,6 +330,39 @@ from the neck does not apply, position is chosen by scoring, not by rules per pl
 holes balanced round the resection and least bending in the plate's own plane, which
 puts a preformed plate at the angle without knowing it is an angle plate. The verdict's red is kept for what cannot
 be bent or trimmed away, so it means something when it shows.
+
+## The plate can be dragged along the jaw
+
+The owner's case had its surgery at the front, and the automatic placement put the plate on
+one side with nothing in the plan to say otherwise. Dragging moves the plate along the same
+route the placement uses, so it stays at the lower border and on the bone, is re-seated as it
+goes, and keeps its way round. Where it is left is kept as an arc position: it survives a cut
+moved, the jaw rebuilt or another plate chosen, until **Place this plate on the jaw again**.
+A path drawn by hand is the operator's own, and a drag on it still turns the view; only a
+plate the plan placed is dragged, and only after the mouse moves, so a click is still a click.
+
+## A key's strength is solved for, against its resin as sterilised
+
+The first strength check was a beam formula, which said a key took 28 to 46 MPa. A key is a
+deep, short block with a channel across its fold, where a beam formula does not hold, so each
+press key is now solved by finite elements on its own voxel model: 3000 N on the post, half up
+through each lobe, square to the face, the head holding the key on its two seats, then on one
+edge of them, for a head not shaped as measured. A brittle resin cracks where it is pulled, so
+what is read is the greatest tension at the surface across the fold, between the pins; the
+corners at the pins' roots and the edges of the held patches have no finite peak in a model
+like this and are left out. The mesh reads low (by about a fifth at 0.35 mm against 0.2 mm,
+itself not converged), so the figures carry a 1.35 allowance. A thin lip where the channel met
+a face carried a false peak of 36 MPa; the lip is rounded by 0.5 mm, as a print would be.
+
+The resin is taken at its strength after the sterilisation it goes through, since that is how
+it is used: measured where a maker has measured it (DentaGUIDE came out of steam stronger, 37.5
+MPa at 134 C and 48.7 MPa at 121 C against 33.3 as printed), else 70% of its printed figure,
+what Loctite MED413 kept. A key is wanted to take three times its tension at 3000 N and not to
+crack below 5000 N. In DentaGUIDE at 134 C several test keys do not: they take 2.2 to 3.5
+times, the first cracking at about 3.1 kN. The key cannot be made wider (the head's pocket) or
+deeper (how far the head opens), so the app warns, once, naming the keys, a sterilisation and
+the resins that would hold them all, and asks for a squeeze only to the stop; it does not
+refuse to make them. A key squeezed to breaking on the bench is the real test.
 
 ## The rehearsal starts from a fresh plate
 

@@ -1,31 +1,39 @@
 """The mandible as a set of printable parts, joined by plug and socket, ready to print.
 
-All inputs are patient millimetres. The jaw is split only if the chosen printer
-needs it, along the arch and not along a straight axis, so each part is a run of
-jaw that lies well on a bed. The stretch that matters stays whole in one part
-and no cut comes near it: the working side and the resection on it, or, on a
-printer too small for a whole side, the resection and the bone either side of it
-that the plate is fixed to.
+All inputs are patient millimetres. The jaw is split along the arch and not along a
+straight axis, so each part is a run of jaw that lies well on a bed. What the
+surgeon chooses stays whole in one part, the **main part**, with no cut near it:
+what is planned (the resection and the bone either side the plate is fixed to, or
+the plate's whole run), the front of the jaw, one side, or nothing in particular.
+
+**Split for the quickest print.** On a resin printer every layer takes about as long,
+whatever is in it, so a build takes as long as its tallest part is high. A part as big
+as the printer holds often only fits standing up, and prints for hours; cut into a
+few more parts, each lies low, and the lot prints in a fraction of the time. So
+several heights are tried for the tallest part, the jaw is split for each so that
+every part lies that low, the parts are laid out on as few builds as hold them, and
+the split that prints soonest is taken, a joint being worth some minutes not to have.
+Or, if asked, the fewest parts. No supports are added: the printer's own software
+adds them.
 
 A cut is flat and two parts join face to face. One part runs on past its face as a
 long plug, the jaw's own section drawn in by a wall of bone; the other has the socket
 that plug fills. That is far more bone across the joint than any peg could be, and
 pressing on the assembled jaw bends the plug as a whole. It has only the one way in,
-and cannot turn. The plug goes on the part further from the working section, so a
-broken one costs a small reprint.
+and cannot turn. The plug goes on the part further from the main part, so a broken
+one costs a small reprint.
 
 An isosurface of real bone is hollow: thin cortex round a darker marrow, so
 there is nothing for a plug or a socket to stand in. The parts are therefore built
 from the jaw as a solid, filled on a grid and contoured again, and every vertex of
 the result is then moved back onto the scan's own surface. The outside of the part
-is the scan's surface, to within the grid's facets, and its inside is solid.
+is the scan's surface, to within the grid's facets, and its inside is solid, or, if
+asked, a wall round an open lattice or round nothing, with drain holes on the
+underside for the resin to run out; the joints stay solid.
 
-Each part is laid with the side to keep best facing up: on the resection's part,
-the outer face at the resection, which then never touches a support and is
-finished as a top surface. The rods and raft that hold it are in the file with it
-(``render/supports.py``), ready for the printer. They keep off the outer face of the
-working section altogether, and clear of the resection and of the joints' mating
-faces. Nothing is written unless the whole kit checks.
+Each part is laid as low as it goes. The main part is laid with the outer face at
+its middle turned up, so the printer's supports go on its inner face and the face the
+plate lies on prints clean. Nothing is written unless the whole kit checks.
 """
 
 from __future__ import annotations
@@ -41,7 +49,6 @@ import vtk
 from vtkmodules.util.numpy_support import numpy_to_vtk, vtk_to_numpy
 
 from .exporting import write_surface_stl
-from .render import supports as rods
 from .render.bending_guide_mesh import thinned
 
 #: Build volumes, mm, as published for each machine. "Custom" is always there
@@ -81,11 +88,50 @@ MARROW_DEPTH_MM = 0.6
 #: it, on the far side of the arch that the same plane also crosses, only the
 #: position along the jaw does.
 SEAM_NEAR_MM = 40.0
-#: Rods keep this far from the resection, mm, and this much clear of a joint's faces.
-ROD_CLEAR_OF_CUT_MM = 8.0
-ROD_CLEAR_OF_JOINT_MM = 1.5
-#: A surface facing this much along the jaw's outward direction is its outer face.
-OUTER_FACE_COS = 0.2
+#: What is kept whole in the main part, as the surgeon may choose it.
+KEEP_WHOLE = {
+    "auto": "What is planned: the resection and the plate",
+    "front": "The front of the jaw",
+    "left": "The patient's left side",
+    "right": "The patient's right side",
+    "none": "Nothing in particular",
+}
+#: The front of the jaw: this far either way along it from the midline, mm, about
+#: canine to canine.
+FRONT_HALF_MM = 25.0
+#: What a part is filled with.
+FILLS = {
+    "solid": "Solid",
+    "honeycomb": "Honeycomb: an open lattice inside a wall",
+    "hollow": "Hollow: a wall alone",
+}
+#: The wall of a honeycombed or hollow part, mm; the lattice's cell and how much of it
+#: is strut (the gyroid above this level); the solid kept past the floor of a socket,
+#: and behind the face a plug stands on, for its root; the drain holes, across, mm; and
+#: a pocket too small to drain is left solid, mm3.
+SHELL_MM = 2.5
+LATTICE_PERIOD_MM = 6.0
+LATTICE_LEVEL = 0.8
+JOINT_SOLID_MM = 3.0
+PLUG_ROOT_SOLID_MM = 10.0
+DRAIN_HOLE_MM = 3.0
+MIN_CAVITY_MM3 = 40.0
+#: Splitting for the quickest print. What the printer's software is taken to raise each
+#: build by for its supports, mm; minutes per mm of height, roughly (a DLP printer at
+#: 50 micron layers; its own software gives the real time); and what a joint is worth
+#: not to have, in minutes of printing.
+SUPPORT_ALLOWANCE_MM = 5.0
+MINUTES_PER_MM = 2.5
+JOINT_COST_MIN = 10.0
+#: The heights tried for the tallest part, mm, beside the printer's own.
+HEIGHT_BUDGETS_MM = (60.0, 50.0, 42.0, 36.0, 30.0, 26.0, 22.0, 18.0, 15.0)
+#: A pose up to this much higher than the lowest is taken if it is better laid, mm.
+POSE_SLACK_MM = 1.5
+#: Planning reads the jaw off a sample of points inside it: the part's surface stands
+#: a little proud of them, so the room planned for is this much less each way, mm.
+PLAN_MARGIN_MM = 1.0
+#: The main part's outer face is turned up at least this much: within 40 degrees.
+MAIN_FACE_UP_COS = float(np.cos(np.radians(40.0)))
 #: Pieces shorter than this along the jaw are not worth having, mm.
 MIN_PIECE_MM = 14.0
 MAX_PIECES = 10
@@ -523,26 +569,59 @@ def _make_seam(route, grid, solid_points, solid_s, s0: float, clearance: float, 
     return next(seam for seam in found if seam.section_modulus_mm3 >= PLUG_STRENGTH_SHARE * strongest)
 
 
-def _pose_for(points: np.ndarray, bed: np.ndarray, ups, lifted: bool):
-    """A rotation that fits ``points`` on ``bed``: first of ``ups`` that does.
+@dataclass
+class _Pose:
+    """A way of laying a part on the bed."""
 
-    Rows of the rotation are the print x, y, z axes in patient space.
-    """
-    limit = bed - np.array([2.0 * BED_MARGIN, 2.0 * BED_MARGIN, rods.lift_mm() if lifted else 0.0])
-    for up in ups:
-        up = up / np.linalg.norm(up)
+    rotation: np.ndarray  # rows: the print x, y, z axes in patient space
+    height: float  # how tall the part stands, mm
+    footprint: np.ndarray  # its size on the bed, x and y, mm
+    order: int  # its place among the directions tried for its top, best first
+
+
+def _room(bed) -> np.ndarray:
+    """What a bed holds once its margins and the supports' allowance are taken off."""
+    bed = np.asarray(bed, dtype=float)
+    return bed - np.array([2.0 * BED_MARGIN, 2.0 * BED_MARGIN, SUPPORT_ALLOWANCE_MM])
+
+
+def _poses(points: np.ndarray, room: np.ndarray, ups) -> list[_Pose]:
+    """Every way of laying ``points`` that fits ``room``: a top from ``ups``, then the
+    turn about it that takes the least of the bed."""
+    out = []
+    for order, up in enumerate(ups):
+        up = np.asarray(up, dtype=float) / np.linalg.norm(up)
+        height = float(np.ptp(points @ up))
+        if height > room[2]:
+            continue
         helper = np.array([0.0, 0.0, 1.0]) if abs(up[2]) < 0.9 else np.array([1.0, 0.0, 0.0])
         u = np.cross(helper, up)
         u = u / np.linalg.norm(u)
         v = np.cross(up, u)
-        if np.ptp(points @ up) > limit[2]:
-            continue
         flat_u, flat_v = points @ u, points @ v
+        best = None
         for yaw in np.radians(np.arange(0.0, 180.0, 10.0)):
             c, t = np.cos(yaw), np.sin(yaw)
-            if np.ptp(c * flat_u + t * flat_v) <= limit[0] and np.ptp(-t * flat_u + c * flat_v) <= limit[1]:
-                return np.array([c * u + t * v, -t * u + c * v, up])
-    return None
+            size = np.array([np.ptp(c * flat_u + t * flat_v), np.ptp(-t * flat_u + c * flat_v)])
+            if size[0] <= room[0] and size[1] <= room[1] and (best is None or size.prod() < best[1].prod()):
+                best = (np.array([c * u + t * v, -t * u + c * v, up]), size)
+        if best is not None:
+            out.append(_Pose(best[0], height, best[1], order))
+    return out
+
+
+def _lowest(poses: list[_Pose]) -> _Pose | None:
+    """The lowest pose, or a better-placed one in the list's order not much higher."""
+    if not poses:
+        return None
+    floor = min(pose.height for pose in poses)
+    return min((pose for pose in poses if pose.height <= floor + POSE_SLACK_MM), key=lambda pose: pose.order)
+
+
+def _pose_for(points: np.ndarray, room: np.ndarray, ups):
+    """A rotation that fits ``points`` in ``room``, the lowest; None if none does."""
+    pose = _lowest(_poses(points, room, ups))
+    return None if pose is None else pose.rotation
 
 
 def _ups(primary: np.ndarray) -> list[np.ndarray]:
@@ -558,32 +637,47 @@ def _ups(primary: np.ndarray) -> list[np.ndarray]:
     return out
 
 
-def _plan_seams(route, sample, sample_s, grid, solid_points, solid_s, bed, guard, lifted, clearance, centre):
-    """Where to split: arc positions, none in ``guard``, so every piece fits."""
-    lo, hi = float(route.s[0]) - 1.0, float(route.s[-1]) + 1.0
+def _plan_seams(route, sample, sample_s, grid, solid_points, solid_s, room, guard, clearance, centre,
+                free=False, made=None, main_at=None, face_up_only=False):
+    """Where to split: arc positions, none in ``guard``, so every piece fits ``room``.
 
-    def fits(a, b, reach=JOINT_REACH_MM):
-        # A part also holds the plug reaching past its end. The working section's
-        # part has sockets, not plugs, and ``reach`` 0.
+    With no ``guard`` the jaw is split anywhere, if ``free``; otherwise that is an error.
+    ``made`` keeps the joints already worked out, by place, for the next call. The main
+    part, round ``main_at``, has to fit with its outer face up if it can at all, and
+    must, if ``face_up_only``.
+    """
+    lo, hi = float(route.s[0]) - 1.0, float(route.s[-1]) + 1.0
+    made = {} if made is None else made
+
+    def fits(a, b, reach=JOINT_REACH_MM, main=False):
+        # A part also holds the plug reaching past its end. The main part has
+        # sockets, not plugs, and ``reach`` 0.
         chosen = sample[(sample_s >= a - reach) & (sample_s <= b + reach)]
         if not len(chosen):
             return True
-        return _pose_for(chosen, bed, _ups(route.outward(0.5 * (a + b), centre)), lifted) is not None
+        return bool(_poses(chosen, room, _part_ups(route, centre, a, b, main_at if main else None)))
 
-    whole = _pose_for(sample, bed, _ups(route.outward(0.5 * (lo + hi), centre)), lifted)
-    if whole is not None:
+    if fits(lo, hi, 0.0, main=main_at is not None) or (main_at is None and fits(lo, hi, 0.0)):
         return []
-    if guard is None:
-        raise ValueError("This jaw needs splitting for this printer. Choose the working side to protect first.")
-    if not fits(*guard, reach=0.0):
-        raise ValueError("The working section does not fit this printer in one part. Choose a larger printer.")
+    if guard is None and not free:
+        raise ValueError(
+            "This jaw needs splitting for this printer. Choose what to keep whole in one part: the front, a side, "
+            "or nothing in particular."
+        )
+    face_up = guard is not None and main_at is not None and fits(*guard, reach=0.0, main=True)
+    if guard is not None and not face_up and (face_up_only or not fits(*guard, reach=0.0)):
+        raise ValueError("The part to keep whole does not fit this printer in one piece. Choose a larger printer.")
 
-    middle = 0.5 * (guard[0] + guard[1])
+    middle = 0.5 * (guard[0] + guard[1]) if guard is not None else 0.5 * (lo + hi)
 
     def seam_at(s):
-        # The plug points towards the working section: a plug breaks more easily than
-        # a socket, so it goes on the part that is cheaper to print again.
-        return _make_seam(route, grid, solid_points, solid_s, float(s), clearance, float(s) < middle)
+        # The plug points towards the main part: a plug breaks more easily than a
+        # socket, so it goes on the part that is cheaper to print again.
+        at = round(float(s) * 2.0) / 2.0
+        key = (at, at < middle)
+        if key not in made:
+            made[key] = _make_seam(route, grid, solid_points, solid_s, at, clearance, at < middle)
+        return made[key]
 
     def strongest_from(seam, sign, limit, rest_to):
         """The strongest place to split on the way from ``seam`` towards ``limit``,
@@ -633,24 +727,44 @@ def _plan_seams(route, sample, sample_s, grid, solid_points, solid_s, bed, guard
             s += sign * 2.0
         raise ValueError("No joint fits between the working section and the rest. Choose a larger printer.")
 
+    if guard is None:
+        return sorted(out_to(lo, hi, 1.0, []), key=lambda item: item.s)
     # The guarded part grows as far as it can each way, to leave fewer seams.
     a, b = guard
-    while a - 2.0 > lo and fits(a - 2.0, b, reach=0.0):
+    while a - 2.0 > lo and fits(a - 2.0, b, reach=0.0, main=face_up):
         a -= 2.0
-    while b + 2.0 < hi and fits(a, b + 2.0, reach=0.0):
+    while b + 2.0 < hi and fits(a, b + 2.0, reach=0.0, main=face_up):
         b += 2.0
+    # What is left at an end too short for a part of its own goes into the main part if
+    # that still lies as it should; if not, the main part gives up a part's worth.
+    if lo < a < lo + MIN_PIECE_MM:
+        if fits(lo, b, reach=0.0, main=face_up) or guard[0] < lo + MIN_PIECE_MM:
+            a = lo
+        else:
+            a = lo + MIN_PIECE_MM
+    if hi - MIN_PIECE_MM < b < hi:
+        if fits(a, hi, reach=0.0, main=face_up) or guard[1] > hi - MIN_PIECE_MM:
+            b = hi
+        else:
+            b = hi - MIN_PIECE_MM
     plan = []
-    if a > lo + MIN_PIECE_MM:
+    if a >= lo + MIN_PIECE_MM:
         seam = first_seam(a, 1.0, guard[0], lo)
         plan = out_to(seam.s, lo, -1.0, plan + [seam])
-    if b < hi - MIN_PIECE_MM:
+    if b <= hi - MIN_PIECE_MM:
         seam = first_seam(b, -1.0, guard[1], hi)
         plan = out_to(seam.s, hi, 1.0, plan + [seam])
     return sorted(plan, key=lambda item: item.s)
 
 
-def _piece_mesh(smooth, along, origin, step, lower, upper, box):
-    """One piece of the jaw, its surface in patient space, from its fields."""
+def _box_points(origin, step, box) -> np.ndarray:
+    zz, yy, xx = np.meshgrid(*(np.arange(b.start, b.stop) for b in box), indexing="ij")
+    return origin + np.column_stack([xx.ravel(), yy.ravel(), zz.ravel()]) * step
+
+
+def _piece_mesh(smooth, along, origin, step, lower, upper, box, void=None):
+    """One piece of the jaw, its surface in patient space, from its fields. ``void``,
+    positive where the part is let out inside, is on the box's points."""
     zz, yy, xx = np.meshgrid(*(np.arange(b.start, b.stop) for b in box), indexing="ij")
     points = origin + np.column_stack([xx.ravel(), yy.ravel(), zz.ravel()]) * step
     s = along[box].ravel()
@@ -659,6 +773,8 @@ def _piece_mesh(smooth, along, origin, step, lower, upper, box):
         field = np.minimum(field, -lower.upper_field(points, s))
     if upper is not None:
         field = np.minimum(field, -upper.lower_field(points, s))
+    if void is not None:
+        field = np.minimum(field, -np.asarray(void, dtype=float).ravel())
     shape = zz.shape
     # Nothing may run out of the box: a contour there would be open.
     field = field.reshape(shape)
@@ -688,7 +804,7 @@ def _tidy(mesh: vtk.vtkPolyData, name: str) -> vtk.vtkPolyData:
     connectivity.Update()
     labelled = connectivity.GetOutput()
     if not labelled.GetNumberOfPoints():
-        raise ValueError(f"{name} came out empty. Check the working side and the printer.")
+        raise ValueError(f"{name} came out empty. Check what is kept whole and the printer.")
     regions = vtk_to_numpy(labelled.GetPointData().GetArray("RegionId"))
     points = vtk_to_numpy(labelled.GetPoints().GetData()).astype(float)
     faces = vtk_to_numpy(labelled.GetPolys().GetConnectivityArray()).reshape(-1, 3)
@@ -735,74 +851,61 @@ def _transform(mesh, rotation, shift):
     return moved, matrix
 
 
-def _rod_rules(rotation, shift, route, centre, working, cut, seams):
-    """``keep_off`` for the rods of a part in its print pose.
-
-    No rod touches the outer face of the jaw along the arc span ``working``, which is
-    the face a plate lies on and the site is judged by; none comes near the resection;
-    none touches the flat faces, plugs or sockets of a joint, which have to fit.
-    """
-
-    def forbidden(points: np.ndarray, normals: np.ndarray) -> np.ndarray:
-        world = (points - shift) @ rotation
-        facing = normals @ rotation
-        out = np.zeros(len(world), dtype=bool)
-        if len(cut):
-            out |= np.min(np.linalg.norm(world[:, None, :] - cut[None, :, :], axis=2), axis=1) < ROD_CLEAR_OF_CUT_MM
-        if working is not None:
-            arcs = route.along(world)
-            for k in np.flatnonzero((arcs >= working[0]) & (arcs <= working[1])):
-                if facing[k] @ route.outward(float(arcs[k]), centre) > OUTER_FACE_COS:
-                    out[k] = True
-        for seam in seams:
-            out |= seam.in_joint(world, ROD_CLEAR_OF_JOINT_MM)
-        return out
-
-    return forbidden
-
-
-def _guard_span(route, working_side, cut_arcs, midline_x):
-    """The arc positions to keep whole, with the side actually chosen."""
-    side = working_side
+def _guard_span(route, keep, cut_arcs, plate_arcs, midline_x):
+    """The arc spans to keep whole, the first that fits taken, and what they are."""
     x = route.points[:, 0]
     middle = len(x) // 2
     crossings = np.flatnonzero(np.sign(x[:-1] - midline_x) * np.sign(x[1:] - midline_x) <= 0)
     if len(crossings):
-        s_mid = float(route.s[crossings[np.argmin(np.abs(crossings - middle))]])
+        # Where the run crosses the midline, between its stations, nearest its middle.
+        i = int(crossings[np.argmin(np.abs(crossings - middle))])
+        dx = float(x[i + 1] - x[i])
+        t = 0.5 if abs(dx) < 1e-9 else float(np.clip((midline_x - x[i]) / dx, 0.0, 1.0))
+        s_mid = float(route.s[i] + t * (route.s[i + 1] - route.s[i]))
     else:
         s_mid = float(route.s[middle])
-    if side == "auto" and len(cut_arcs):
-        at = np.array([np.argmin(np.abs(route.s - s)) for s in cut_arcs])
-        off = float(np.mean(x[at]) - midline_x)
-        side = "left" if off > 1.0 else "right" if off < -1.0 else "auto"
     lo_end, hi_end = float(route.s[0]) - 1.0, float(route.s[-1]) + 1.0
-    spans = []
-    if side in ("left", "right"):
-        # Patient left is +x in LPS. Which end of the run that is, the run says.
-        first_is_left = x[0] > x[-1]
-        lower_half = (side == "left") == first_is_left
-        spans.append((lo_end, s_mid) if lower_half else (s_mid, hi_end))
-    cut_lo = cut_hi = None
-    if len(cut_arcs):
-        cut_lo, cut_hi = float(np.min(cut_arcs)), float(np.max(cut_arcs))
-        spans.append((cut_lo, cut_hi))
-    options = []
-    if spans:
-        lo = max(min(span[0] for span in spans) - PROTECT_MM, lo_end)
-        hi = min(max(span[1] for span in spans) + PROTECT_MM, hi_end)
-        options.append((lo, hi))
-    if cut_lo is not None:
+
+    def clipped(a, b):
+        return (max(a, lo_end), min(b, hi_end))
+
+    cut = (float(np.min(cut_arcs)), float(np.max(cut_arcs))) if len(cut_arcs) else None
+    plate = (float(np.min(plate_arcs)), float(np.max(plate_arcs))) if len(plate_arcs) else None
+    if keep == "none":
+        return []
+    if keep == "front":
+        return [clipped(s_mid - FRONT_HALF_MM, s_mid + FRONT_HALF_MM)]
+    if keep == "auto":
+        spans = [span for span in (cut, plate) if span is not None]
+        if not spans:
+            return []
+        options = []
+        if plate is None:
+            # No plate placed yet: the bone either side of the resection it will be fixed to.
+            options.append(clipped(cut[0] - RESECTION_FIXATION_MM, cut[1] + RESECTION_FIXATION_MM))
+        options.append(clipped(min(a for a, _ in spans) - PROTECT_MM, max(b for _, b in spans) + PROTECT_MM))
+        return options
+    # A side: patient left is +x in LPS. Which end of the run that is, the run says.
+    first_is_left = x[0] > x[-1]
+    lower_half = (keep == "left") == first_is_left
+    spans = [(lo_end, s_mid) if lower_half else (s_mid, hi_end)]
+    if cut is not None:
+        spans.append(cut)
+    options = [clipped(min(a for a, _ in spans) - PROTECT_MM, max(b for _, b in spans) + PROTECT_MM)]
+    if cut is not None:
         # All that must stay whole on a small printer: the section and its fixation.
-        options.append((max(cut_lo - RESECTION_FIXATION_MM, lo_end), min(cut_hi + RESECTION_FIXATION_MM, hi_end)))
-    return side, options
+        options.append(clipped(cut[0] - RESECTION_FIXATION_MM, cut[1] + RESECTION_FIXATION_MM))
+    return options
 
 
-def _snapped_to_scan(part: vtk.vtkPolyData, surface: vtk.vtkPolyData, seams) -> vtk.vtkPolyData:
+def _snapped_to_scan(part: vtk.vtkPolyData, surface: vtk.vtkPolyData, seams, inner=None) -> vtk.vtkPolyData:
     """``part`` with its outside moved onto the scan's own surface.
 
     The grid rounds the surface off by a fraction of its size. Each vertex near
     the scan's surface goes back onto it along its normal. Cut faces, plugs and
-    sockets are built to fit each other, and stay as they are built.
+    sockets are built to fit each other, and stay as they are built; so does the
+    inside of a honeycombed or hollow part and its drain holes (``inner``, which says
+    of points whether they are there).
     """
     for _ in range(2):
         normals = vtk.vtkPolyDataNormals()
@@ -826,6 +929,8 @@ def _snapped_to_scan(part: vtk.vtkPolyData, surface: vtk.vtkPolyData, seams) -> 
         move = np.abs(away) < SNAP_REACH_MM
         for seam in seams:
             move &= ~seam.in_joint(points, SNAP_CUT_CLEAR_MM)
+        if inner is not None:
+            move &= ~inner(points)
         moved = points.copy()
         moved[move] -= away[move][:, None] * facing[move]
         result = vtk.vtkPolyData()
@@ -975,11 +1080,13 @@ def _surface_change(pieces, surface, seams) -> dict:
     distance = vtk.vtkImplicitPolyDataDistance()
     distance.SetInput(surface)
     found = []
-    for part, *_ in pieces:
+    for part, inner in pieces:
         points = vtk_to_numpy(part.GetPoints().GetData()).astype(float)
         sample = points[:: max(len(points) // 3000, 1)]
         for seam in seams:
             sample = sample[~seam.in_joint(sample, SNAP_CUT_CLEAR_MM)]
+        if inner is not None:
+            sample = sample[~inner(sample)]
         found.extend(abs(distance.EvaluateFunction(tuple(p))) for p in sample)
     if not found:
         return {}
@@ -991,33 +1098,234 @@ def _surface_change(pieces, surface, seams) -> dict:
     }
 
 
-def _instructions(count: int, has_cut: bool, supports: bool, side_whole: bool, seams, tried=()) -> str:
-    lines = ["Print at 100% scale, in millimetres, keeping each part's exported position and orientation."]
-    if supports:
-        lines.append(
-            "Each part-NN-ready-to-print.stl is the part on its rods and raft, all in one file, ready for the "
-            "printer's own software: place it on the build plate as it is, and add no more supports. Rods narrow "
-            "to a point that snaps off. part-NN.stl is the part alone, in the same position, for those who "
-            "prefer their slicer's supports."
+def _sampled(values: np.ndarray, origin, step: float, points: np.ndarray) -> np.ndarray:
+    """``values`` on a grid (z, y, x) whose first node is at ``origin``, read at
+    ``points`` between its nodes."""
+    at = (np.asarray(points, dtype=float) - np.asarray(origin, dtype=float)) / step
+    nz, ny, nx = values.shape
+    i = np.clip(np.floor(at).astype(int), 0, np.array([nx - 2, ny - 2, nz - 2]))
+    f = np.clip(at - i, 0.0, 1.0)
+    out = np.zeros(len(at))
+    for dx in (0, 1):
+        for dy in (0, 1):
+            for dz in (0, 1):
+                weight = (
+                    (f[:, 0] if dx else 1.0 - f[:, 0])
+                    * (f[:, 1] if dy else 1.0 - f[:, 1])
+                    * (f[:, 2] if dz else 1.0 - f[:, 2])
+                )
+                out += weight * values[i[:, 2] + dz, i[:, 1] + dy, i[:, 0] + dx]
+    return out
+
+
+def _cavity(points: np.ndarray, depth: np.ndarray, seams, fill: str) -> np.ndarray:
+    """Where a part is let out inside: positive there, about the distance to its
+    surface, mm. ``depth`` is how deep in the jaw each point is."""
+    void = np.asarray(depth, dtype=float) - SHELL_MM
+    if fill == "honeycomb":
+        k = 2.0 * np.pi / LATTICE_PERIOD_MM
+        x, y, z = (k * points[:, i] for i in range(3))
+        gyroid = np.sin(x) * np.cos(y) + np.sin(y) * np.cos(z) + np.sin(z) * np.cos(x)
+        void = np.minimum(void, (LATTICE_LEVEL - gyroid) / k)
+    for seam in seams:
+        rel = points - seam.centre
+        # Solid from behind the plug's root to past the socket's floor.
+        into_socket = (rel @ seam.along) * (1.0 if seam.plug_on_lower else -1.0)
+        reach = seam.length + SOCKET_EXTRA_DEPTH_MM + JOINT_SOLID_MM
+        outside = np.maximum(into_socket - reach, -PLUG_ROOT_SOLID_MM - into_socket)
+        near = np.linalg.norm(rel, axis=1) < SEAM_NEAR_MM
+        void = np.where(near, np.minimum(void, outside), void)
+    return void
+
+
+def _drained(void: np.ndarray, shape, points: np.ndarray, arcs: np.ndarray, up: np.ndarray, grid, step: float):
+    """``void`` with each pocket too small to drain left solid, and two drain holes from
+    each of the others, straight down through the wall to the bed, from its lowest
+    places at either end. Returns the new void and the holes, ``(start, end)``."""
+    import SimpleITK as sitk
+
+    solid, origin, grid_step = grid
+    open_ = (void > 0.0).reshape(shape)
+    labels = sitk.GetArrayFromImage(sitk.ConnectedComponent(sitk.GetImageFromArray(open_.astype(np.uint8)))).ravel()
+    counts = np.bincount(labels)
+    small = counts * step ** 3 < MIN_CAVITY_MM3
+    small[0] = False
+    out = np.where(small[labels], np.minimum(void, -0.5), void)
+    holes = []
+    height = points @ up
+    for label in np.flatnonzero(~small)[1:] if len(counts) > 1 else []:
+        here = np.flatnonzero(labels == label)
+        first = here[int(np.argmin(height[here]))]
+        far = here[np.abs(arcs[here] - arcs[first]) > 12.0]
+        starts = [first] + ([far[int(np.argmin(height[far]))]] if len(far) else [])
+        for index in starts:
+            start = points[index] + 0.5 * up
+            # Down until out of the bone, and a little past.
+            exit_ = 0.0
+            for t in np.arange(0.0, 40.0, 0.3):
+                at = np.round((points[index] - t * up - origin) / grid_step).astype(int)[::-1]
+                if np.any(at < 0) or np.any(at >= np.array(solid.shape)) or not solid[tuple(at)]:
+                    exit_ = t
+                    break
+            end = points[index] - (exit_ + 1.5) * up
+            axis = end - start
+            length = float(np.linalg.norm(axis))
+            axis = axis / length
+            rel = points - start
+            along = np.clip(rel @ axis, 0.0, length)
+            off = np.linalg.norm(rel - along[:, None] * axis, axis=1)
+            out = np.maximum(out, 0.5 * DRAIN_HOLE_MM - off)
+            holes.append((start, end))
+    return out, holes
+
+
+def _builds(poses, bed) -> list[list[tuple[int, np.ndarray, bool]]]:
+    """The parts laid out on as few builds as hold them, the tallest together: for each
+    build, ``(part, corner on the bed, turned a quarter)``. Rows of parts, first fit."""
+    room = np.asarray(bed[:2], dtype=float) - 2.0 * BED_MARGIN
+    gap = 3.0
+    builds: list[dict] = []
+    for index in sorted(range(len(poses)), key=lambda i: -poses[i].height):
+        size = poses[index].footprint
+        if np.any(size > room + 1e-6):
+            # Into the margins: alone, in the middle of the bed.
+            if np.any(size > np.asarray(bed[:2], dtype=float) + 1e-6):
+                raise ValueError("A part does not fit this printer's bed. Choose a larger printer.")
+            builds.append({"rows": [{"x": np.inf, "y": 0.0, "depth": 0.0}], "parts": [
+                (index, 0.5 * (np.asarray(bed[:2], dtype=float) - size) - BED_MARGIN, False)
+            ]})
+            continue
+        placed = False
+        for build in builds + [None]:
+            if build is None:
+                build = {"rows": [], "parts": []}
+                builds.append(build)
+            for turned in (False, True):
+                w, d = (size[::-1] if turned else size)
+                # Along an open row (the last one deepens if the bed has room), or a
+                # new row above the last.
+                for row in build["rows"]:
+                    deeper = row is build["rows"][-1] and row["y"] + d <= room[1] + 1e-6
+                    if row["x"] + w <= room[0] + 1e-6 and (d <= row["depth"] + 1e-6 or deeper):
+                        build["parts"].append((index, np.array([row["x"], row["y"]]), turned))
+                        row["x"] += w + gap
+                        row["depth"] = max(row["depth"], d)
+                        placed = True
+                        break
+                if placed:
+                    break
+                y = sum(row["depth"] + gap for row in build["rows"])
+                if w <= room[0] + 1e-6 and y + d <= room[1] + 1e-6:
+                    build["rows"].append({"x": w + gap, "y": y, "depth": d})
+                    build["parts"].append((index, np.array([0.0, y]), turned))
+                    placed = True
+                    break
+            if placed:
+                break
+            if not build["parts"]:
+                builds.remove(build)
+                raise ValueError("A part does not fit this printer's bed. Choose a larger printer.")
+    return [build["parts"] for build in builds]
+
+
+def _print_minutes(poses, builds) -> float:
+    """About how long the builds take: each as long as its tallest part, and its supports."""
+    return sum(
+        (max(poses[index].height for index, _, _ in build) + SUPPORT_ALLOWANCE_MM) * MINUTES_PER_MM
+        for build in builds
+    )
+
+
+def _part_ups(route, centre, a: float, b: float, main_at=None) -> list[np.ndarray]:
+    """Directions for a part's top, best first. The main part's outer face, at
+    ``main_at``, stays turned up."""
+    if main_at is None:
+        return _ups(route.outward(0.5 * (a + b), centre))
+    outward = route.outward(main_at, centre)
+    return [u for u in _ups(outward) if u @ outward >= MAIN_FACE_UP_COS * np.linalg.norm(u) - 1e-9]
+
+
+def _spans(route, seams) -> list[tuple[float, float]]:
+    ends = [float(route.s[0]) - 1.0, *(seam.s for seam in seams), float(route.s[-1]) + 1.0]
+    return list(zip(ends[:-1], ends[1:]))
+
+
+def _estimate(route, sample, sample_s, seams, main_at, room, centre, bed):
+    """How a split would print: ``(minutes, poses, builds)``; None if a part will not lie."""
+    poses = []
+    limits = [None, *seams, None]
+    for i, (a, b) in enumerate(_spans(route, seams)):
+        lower, upper = limits[i], limits[i + 1]
+        # A part holds the plug it carries, reaching past its end.
+        before = JOINT_REACH_MM if lower is not None and not lower.plug_on_lower else 0.0
+        after = JOINT_REACH_MM if upper is not None and upper.plug_on_lower else 0.0
+        chosen = sample[(sample_s >= a - before) & (sample_s <= b + after)]
+        here = main_at if main_at is not None and a <= main_at <= b else None
+        pose = _lowest(_poses(chosen, room, _part_ups(route, centre, a, b, here)))
+        if pose is None:
+            pose = _lowest(_poses(chosen, room, _ups(route.outward(0.5 * (a + b), centre))))
+        if pose is None:
+            return None
+        poses.append(pose)
+    try:
+        builds = _builds(poses, bed)
+    except ValueError:
+        return None
+    return _print_minutes(poses, builds), poses, builds
+
+
+def _instructions(parts, main, kept: str, fill: str, builds, minutes: float, seams, tried=(), whole=True,
+                  face_up=True) -> str:
+    lines = [
+        "Print at 100% scale, in millimetres. No supports are added: let your printer's software add its own, "
+        "and keep each part the way up it is exported. Each lies as low as it goes, which is what makes a resin "
+        "print quick: every layer takes about as long, so a build takes as long as its tallest part is high.",
+    ]
+    text = []
+    for number, build in enumerate(builds, 1):
+        held = sorted(index + 1 for index, _, _ in build)
+        tallest = max(parts[index - 1]["size_mm"][2] for index in held)
+        text.append(
+            f"build-{number:02d}.stl holds part{'s' if len(held) > 1 else ''} "
+            + ", ".join(str(i) for i in held) + f" (the tallest {tallest:.0f} mm)"
         )
-    if has_cut:
+    lines.append(
+        f"{len(builds)} build{'s' if len(builds) > 1 else ''}: " + "; ".join(text)
+        + f". About {int(minutes // 60)} h {int(round(minutes % 60)):02d} min in all at about {MINUTES_PER_MM:g} min "
+        "per mm of height with the supports: your printer's software gives the real time. part-NN.stl is each part "
+        "alone, in the same pose."
+    )
+    if main is not None:
         lines.append(
-            "The part holding the resection is laid with the outer face at the resection upward, so that face is "
-            "finished as a top surface and no rod touches it. Do not re-orient it, and print it at your machine's "
-            "finest layer height. The other parts can be printed coarser."
-        )
-        if not side_whole:
-            lines.append(
-                "This printer cannot hold the whole working side in one part. The resection and the bone "
-                "either side of it that the plate is fixed to are kept whole, and the cut lies beyond them."
+            f"Part {main} is the main part: it keeps {kept.lower()} whole, with no cut near it. "
+            + (
+                "It is laid with its outer face there turned up, so the printer's supports go on its inner face and "
+                "the face the plate lies on prints clean. "
+                if face_up else
+                "It only fits this printer with its outer face turned partly down: keep the printer's supports off "
+                "the face the plate lies on. "
             )
-    if count > 1:
+            + "Print it at your machine's finest layer height; the others can be coarser."
+        )
+        if not whole:
+            lines.append(
+                f"This printer cannot hold all of {kept.lower()} in one part. The resection and the bone either "
+                "side of it that the plate is fixed to are kept whole, and the cut lies beyond them."
+            )
+    if fill != "solid":
+        what = "an open lattice" if fill == "honeycomb" else "nothing"
         lines.append(
-            f"The {count} parts are numbered along the jaw. Where two meet, one carries the jaw's own section as a "
+            f"Inside each part is {what} within a {SHELL_MM:g} mm wall; the joints are solid. Drain holes of "
+            f"{DRAIN_HOLE_MM:g} mm go through the wall on the underside: after printing, let the resin run out of "
+            "them, rinse through them in the wash, and only then cure. Resin left inside cracks a part in time."
+        )
+    if len(parts) > 1:
+        lines.append(
+            f"The {len(parts)} parts are numbered along the jaw. Where two meet, one carries the jaw's own section as a "
             "long plug, and the other has the socket it fills, with bone left all round. There is one way in: "
             "push them straight together, tip into mouth, until the flat faces meet. Wash and cure both first, "
-            "and take off any rod's stub. A drop of glue on the faces makes the joint permanent; do not force it. "
-            "Plugs: " + "; ".join(
+            "and take any support's stub off the plug flush. A drop of glue on the faces makes the joint permanent; "
+            "do not force it. Plugs: " + "; ".join(
                 f"{seam.length:.0f} mm long, {seam.area_mm2:.0f} mm2 in section" for seam in seams
             ) + "."
         )
@@ -1027,35 +1335,42 @@ def _instructions(count: int, has_cut: bool, supports: bool, side_whole: bool, s
             lines.append(
                 "Print fit-test.stl first, flat on the plate with no supports. It has this kit's most slender joint, "
                 f"short, and the tag on each piece says its clearance: {marks}. Use the tightest pair that goes fully "
-                "home by hand as the Joint clearance when you export the kit. A socket lying on its side in a part "
-                "prints a little tighter than one standing up: if in doubt take the next one up."
+                "home by hand as the Joint clearance when you export the kit. A plug lying on its side in a part "
+                "prints a little rougher than one standing up: if in doubt take the next one up."
             )
     lines.append("assembly.json records where each part belongs in patient space.")
     return "\n".join(lines) + "\n"
 
 
-def export_print_kit(folder, surface, build_mm, *, working_side="auto", cut_points=(), midline_x=None,
-                     printer_name="Custom", supports=True, clearance_mm=0.15, frames=None):
+def export_print_kit(folder, surface, build_mm, *, keep_whole="auto", cut_points=(), plate_points=(), midline_x=None,
+                     printer_name="Custom", clearance_mm=0.15, frames=None, split_for="time", fill="solid"):
     """Write a new, self-contained kit in ``folder`` and return its files.
 
-    ``cut_points`` bound the resection, ``frames`` is the arch curve. No cut comes
-    into the working side, or within ``PROTECT_MM`` of the resection; on a printer
-    too small for the whole side, none within ``RESECTION_FIXATION_MM`` of it. An
-    earlier kit in the folder is never overwritten.
+    ``keep_whole`` (one of ``KEEP_WHOLE``) is what the main part keeps whole, with no
+    cut within ``PROTECT_MM`` of it: ``cut_points`` bound the resection and
+    ``plate_points`` are the plate's holes, ``frames`` is the arch curve and
+    ``midline_x`` where the front or a side starts. ``split_for`` is "time", the
+    quickest print, or "parts", the fewest; ``fill`` one of ``FILLS``. An earlier kit
+    in the folder is never overwritten.
     """
     import SimpleITK as sitk
 
     bed = np.asarray(build_mm, dtype=float)
-    working_side = str(working_side).lower()
+    keep_whole = str(keep_whole).lower()
     if bed.shape != (3,) or not np.isfinite(bed).all() or np.min(bed) <= 10:
         raise ValueError("Enter three usable printer build dimensions greater than 10 mm.")
-    if working_side not in ("auto", "left", "right"):
-        raise ValueError("Choose Auto, Left or Right working side.")
+    if keep_whole not in KEEP_WHOLE:
+        raise ValueError("Choose what to keep whole: " + ", ".join(KEEP_WHOLE.values()).lower() + ".")
+    if split_for not in ("time", "parts"):
+        raise ValueError("Split the jaw for the quickest print or for the fewest parts.")
+    if fill not in FILLS:
+        raise ValueError("Choose the inside of the parts: " + ", ".join(FILLS.values()).lower() + ".")
     if not np.isfinite(clearance_mm) or not 0.05 <= clearance_mm <= 0.5:
         raise ValueError("Choose a joint clearance between 0.05 and 0.5 mm.")
     cut = np.asarray(cut_points, dtype=float).reshape(-1, 3)
-    if not np.isfinite(cut).all():
-        raise ValueError("Invalid resection coordinates.")
+    plate = np.asarray(plate_points, dtype=float).reshape(-1, 3)
+    if not np.isfinite(cut).all() or not np.isfinite(plate).all():
+        raise ValueError("Invalid resection or plate coordinates.")
     target = Path(folder)
     if not target.is_dir():
         raise ValueError("Choose an existing print-kit destination folder.")
@@ -1064,12 +1379,16 @@ def export_print_kit(folder, surface, build_mm, *, working_side="auto", cut_poin
     vertices = vtk_to_numpy(surface.GetPoints().GetData()).astype(float)
     if not np.isfinite(vertices).all():
         raise ValueError("The model contains non-finite coordinates.")
+    room = _room(bed)
+    if np.any(room <= 1.0):
+        raise ValueError("Enter three usable printer build dimensions greater than 10 mm.")
 
     route = _route_of(frames, vertices)
     mid = float(0.5 * (vertices[:, 0].min() + vertices[:, 0].max()) if midline_x is None else midline_x)
     centre = vertices.mean(axis=0)
     cut_arcs = route.along(cut) if len(cut) else np.zeros(0)
-    side, guards = _guard_span(route, working_side, cut_arcs, mid)
+    plate_arcs = route.along(plate) if len(plate) else np.zeros(0)
+    guards = _guard_span(route, keep_whole, cut_arcs, plate_arcs, mid)
 
     step = GRID_MM
     solid, origin = _solid_grid(surface, step)
@@ -1082,20 +1401,50 @@ def export_print_kit(folder, surface, build_mm, *, working_side="auto", cut_poin
     solid_s = route.along(solid_points)
     every = max(len(solid_points) // 12_000, 1)
     sample, sample_s = solid_points[::every], solid_s[::every]
-
     grid = (solid, origin, step)
-    guard = guards[0] if guards else None
-    try:
-        seams = _plan_seams(route, sample, sample_s, grid, solid_points, solid_s, bed, guard, supports, clearance_mm, centre)
-    except ValueError:
-        if len(guards) < 2:
-            raise
-        guard = guards[1]
-        seams = _plan_seams(route, sample, sample_s, grid, solid_points, solid_s, bed, guard, supports, clearance_mm, centre)
-    side_whole = guard is None or guard == guards[0]
+
+    # Each height the tallest part may have, the jaw split for it, and how it prints.
+    made: dict = {}
+    heights = [float(room[2])]
+    if split_for == "time":
+        heights += [h for h in HEIGHT_BUDGETS_MM if h < room[2] - 1.0]
+    best, problem = None, None
+    for height in heights:
+        limit = np.array([room[0], room[1], height]) - PLAN_MARGIN_MM
+        for kept, guard in enumerate(guards or [None]):
+            # Where the main part's outer face is to be turned up: at the resection if it
+            # holds it, else the middle of what it keeps whole.
+            main_at = None if guard is None else (
+                float(np.median(cut_arcs)) if len(cut_arcs) and keep_whole in ("auto", "left", "right")
+                and guard[0] <= float(np.median(cut_arcs)) <= guard[1] else 0.5 * (guard[0] + guard[1])
+            )
+            # The main part lies face up at every height tried, if it can at the printer's own.
+            face_up_only = main_at is not None and bool(_poses(
+                sample[(sample_s >= guard[0]) & (sample_s <= guard[1])], room - PLAN_MARGIN_MM,
+                _part_ups(route, centre, guard[0], guard[1], main_at),
+            ))
+            try:
+                seams = _plan_seams(
+                    route, sample, sample_s, grid, solid_points, solid_s, limit, guard, clearance_mm, centre,
+                    free=keep_whole == "none", made=made, main_at=main_at, face_up_only=face_up_only,
+                )
+            except ValueError as error:
+                problem = problem or error
+                continue
+            found = _estimate(route, sample, sample_s, seams, main_at, room - PLAN_MARGIN_MM, centre, bed)
+            if found is not None:
+                cost = found[0] + JOINT_COST_MIN * len(seams)
+                if best is None or cost < best["cost"] - 1e-6:
+                    best = {"cost": cost, "seams": seams, "guard": guard, "kept": kept, "main_at": main_at}
+            break
+    if best is None:
+        raise problem or ValueError("No split of this jaw fits this printer. Choose a larger printer.")
+    seams, guard, main_at = best["seams"], best["guard"], best["main_at"]
+    side_whole = guard is None or best["kept"] == 0
 
     image = sitk.Cast(sitk.GetImageFromArray(solid.astype(np.uint8)), sitk.sitkFloat32)
     smooth = sitk.GetArrayFromImage(sitk.SmoothingRecursiveGaussian(image, SMOOTH_VOXELS)).astype(np.float32)
+    depth = _distance_inside(solid, step).astype(np.float32) if fill != "solid" else None
     # Position along the jaw of everything near the bone, on a coarser grid; a
     # voxel off the coarse bone takes the blank position, and is empty anyway.
     coarse = 4
@@ -1110,11 +1459,12 @@ def export_print_kit(folder, surface, build_mm, *, working_side="auto", cut_poin
     ]
 
     limits = [None, *seams, None]
-    pieces = []
-    for i in range(len(seams) + 1):
+    built = []
+    for i, (a, b) in enumerate(_spans(route, seams)):
         lower, upper = limits[i], limits[i + 1]
         lo_s = lower.s if lower else -np.inf
         hi_s = upper.s if upper else np.inf
+        own = [item for item in (lower, upper) if item is not None]
         # The box of this part, wide enough for its plug and its neighbour's.
         occupied = (solid_s >= lo_s - JOINT_REACH_MM) & (solid_s <= hi_s + JOINT_REACH_MM)
         pad = 6
@@ -1123,101 +1473,133 @@ def export_print_kit(folder, surface, build_mm, *, working_side="auto", cut_poin
             for axis, indices in enumerate(solid_index)
         )
         mesh = _piece_mesh(smooth, along, origin, step, lower, upper, box)
-        part = _snapped_to_scan(_tidy(mesh, f"Part {i + 1}"), surface, [t for t in (lower, upper) if t is not None])
-        pieces.append((part, lo_s, hi_s, [item for item in (lower, upper) if item is not None]))
+        rough = _tidy(mesh, f"Part {i + 1}")
+        points = vtk_to_numpy(rough.GetPoints().GetData()).astype(float)
+        here = main_at if main_at is not None and a <= main_at <= b else None
+        ups = _part_ups(route, centre, a, b, here)
+        # Better, at much the same height: a plug standing up, a socket not opening down.
+        plugs, sockets = [], []
+        if lower is not None:
+            (sockets if lower.plug_on_lower else plugs).append(-lower.along)
+        if upper is not None:
+            (plugs if upper.plug_on_lower else sockets).append(upper.along)
+        liked = [u for u in ups if all(u @ way > 0.3 * np.linalg.norm(u) for way in plugs)
+                 and all(u @ way > -0.5 * np.linalg.norm(u) for way in sockets)]
+        ordered = liked + [u for u in ups if not any(u is v for v in liked)]
+        # Laid with some room to spare, for the scan's surface to come back on, if it goes.
+        pose = _lowest(_poses(points, room - PLAN_MARGIN_MM, ordered)) or _lowest(_poses(points, room, ordered))
+        face_up = here is not None and pose is not None
+        if pose is None:
+            pose = _lowest(_poses(points, room, _ups(route.outward(0.5 * (a + b), centre))))
+        if pose is None:
+            raise ValueError(f"Part {i + 1} does not fit this printer. Choose a larger printer.")
+        inner = None
+        if fill != "solid":
+            box_points = _box_points(origin, step, box)
+            shape = tuple(b.stop - b.start for b in box)
+            void = _cavity(box_points, depth[box].ravel(), own, fill)
+            void, _holes = _drained(void, shape, box_points, along[box].ravel(), pose.rotation[2], grid, step)
+            box_origin = origin + np.array([box[2].start, box[1].start, box[0].start]) * step
+            grid_void = void.reshape(shape)
 
-    working = None
-    if guard is not None:
-        working = (guard[0], guard[1])
+            def inner(at, grid_void=grid_void, box_origin=box_origin):
+                return _sampled(grid_void, box_origin, step, at) > -1.0
+
+            mesh = _piece_mesh(smooth, along, origin, step, lower, upper, box, void)
+            rough = _tidy(mesh, f"Part {i + 1}")
+        part = _snapped_to_scan(rough, surface, own, inner)
+        built.append({"part": part, "lo": lo_s, "hi": hi_s, "seams": own, "pose": pose, "inner": inner,
+                      "main": here is not None, "face_up": face_up,
+                      "cut": bool(len(cut_arcs) and ((cut_arcs >= lo_s) & (cut_arcs <= hi_s)).any())})
+
+    # The parts as they will lie, and on which builds.
+    for item in built:
+        points = vtk_to_numpy(item["part"].GetPoints().GetData()).astype(float) @ item["pose"].rotation.T
+        size = points.max(axis=0) - points.min(axis=0)
+        if np.any(size > bed):
+            raise ValueError("A part does not fit this printer. Choose a larger printer.")
+        item["pose"] = _Pose(item["pose"].rotation, float(size[2]), size[:2], item["pose"].order)
+    poses = [item["pose"] for item in built]
+    builds = _builds(poses, bed)
+    minutes = _print_minutes(poses, builds)
 
     report = {
-        "surface_change_from_the_scan": _surface_change(pieces, surface, seams),
+        "surface_change_from_the_scan": _surface_change([(item["part"], item["inner"]) for item in built], surface, seams),
         "printer": printer_name,
         "build_mm": bed.tolist(),
         "bed_margin_mm": BED_MARGIN,
-        "working_side": side if side in ("left", "right") else "unspecified",
+        "kept_whole": keep_whole,
         "kept_whole_arc_mm": list(guard) if guard else None,
-        "whole_working_side_in_one_part": bool(side_whole),
+        "all_of_it_kept_whole": bool(side_whole),
         "protected_margin_mm": PROTECT_MM,
         "midline_x_mm": mid,
         "clearance_mm": clearance_mm,
+        "split_for": "the quickest print" if split_for == "time" else "the fewest parts",
+        "fill": fill,
+        "estimated_print_minutes": round(minutes),
+        "minutes_per_mm_assumed": MINUTES_PER_MM,
+        "support_allowance_mm": SUPPORT_ALLOWANCE_MM,
         "joins": [seam.report() for seam in seams],
         "parts": [],
+        "builds": [],
         "units": "mm; source coordinates DICOM LPS",
     }
     with tempfile.TemporaryDirectory(prefix=".mandiplan-", dir=target) as tmp:
         staged = Path(tmp) / "kit"
         staged.mkdir()
-        lift = rods.lift_mm() if supports else 0.0
-        for i, (part, lo_s, hi_s, own_seams) in enumerate(pieces, 1):
-            points = vtk_to_numpy(part.GetPoints().GetData()).astype(float)
-            at = 0.5 * (max(lo_s, float(route.s[0])) + min(hi_s, float(route.s[-1])))
-            inside = (cut_arcs >= lo_s) & (cut_arcs <= hi_s)
-            holds_cut = bool(inside.any())
-            if holds_cut:
-                at = float(np.median(cut_arcs[inside]))
-            # A plug prints best standing up, with its underside no flatter than the
-            # printer builds unaided, and a socket best not opening straight down.
-            outward = route.outward(at, centre)
-            ups = _ups(outward)
-            plugs, sockets = [], []
-            if i >= 2:
-                (sockets if seams[i - 2].plug_on_lower else plugs).append(-seams[i - 2].along)
-            if i - 1 < len(seams):
-                (plugs if seams[i - 1].plug_on_lower else sockets).append(seams[i - 1].along)
-            if plugs:
-                ups = [outward + plugs[0], *ups]
-            rotation = _pose_for(
-                points, bed,
-                [u for u in ups
-                 if all(u @ way > 0.3 * np.linalg.norm(u) for way in plugs)
-                 and all(u @ way > -0.5 * np.linalg.norm(u) for way in sockets)],
-                supports,
-            )
-            if rotation is None:
-                rotation = _pose_for(points, bed, ups, supports)
-            room = bed - np.array([2.0 * BED_MARGIN, 2.0 * BED_MARGIN, lift])
-            if rotation is None:
-                raise ValueError(f"Piece {i} does not fit this printer. Choose a larger printer.")
-            oriented = points @ rotation.T
+        printed_parts = []
+        for i, item in enumerate(built, 1):
+            rotation = item["pose"].rotation
+            oriented = vtk_to_numpy(item["part"].GetPoints().GetData()).astype(float) @ rotation.T
             low, high = oriented.min(axis=0), oriented.max(axis=0)
-            if np.any(high - low > room + 0.05):
-                raise ValueError(f"Piece {i} does not fit this printer. Choose a larger printer.")
-            shift = np.r_[(bed[:2] - (high[:2] - low[:2])) / 2.0, lift] - low
-            printed, matrix = _transform(part, rotation, shift)
+            shift = np.r_[(bed[:2] - (high[:2] - low[:2])) / 2.0, 0.0] - low
+            printed, matrix = _transform(item["part"], rotation, shift)
+            printed_parts.append((printed, low, high))
             name = f"part-{i:02d}.stl"
             write_surface_stl(staged / name, printed)
-            spec = {
+            report["parts"].append({
                 "file": name,
                 "world_to_print": matrix.tolist(),
                 "print_to_world": np.linalg.inv(matrix).tolist(),
                 "size_mm": (high - low).tolist(),
                 "up_in_patient_lps": rotation[2].tolist(),
-                "holds_resection": holds_cut,
-                "arc_from_mm": float(lo_s) if np.isfinite(lo_s) else None,
-                "arc_to_mm": float(hi_s) if np.isfinite(hi_s) else None,
-            }
-            if supports:
-                margin = np.full(2, 0.1)
-                held = rods.support_structure(
-                    printed,
-                    keep_off=_rod_rules(rotation, shift, route, centre, working, cut, own_seams),
-                    limits=(margin, bed[:2] - margin),
-                )
-                ready = rods.merged(printed, held)
-                bounds = np.asarray(ready.GetBounds()).reshape(3, 2)
-                if np.any(bounds[:, 0] < -1e-4) or np.any(bounds[:, 1] > bed + 1e-4):
-                    raise ValueError("The rods would leave the bed. Switch them off or choose a larger printer.")
-                ready_name = f"part-{i:02d}-ready-to-print.stl"
-                write_surface_stl(staged / ready_name, ready)
-                spec.update(
-                    ready_to_print_file=ready_name,
-                    support_rods=held.rods,
-                    rods_standing_on_the_part=held.on_part,
-                    downward_surfaces_held_share=round(held.covered, 3),
-                    rod_contacts_print_mm=np.round(held.contacts, 2).tolist(),
-                )
-            report["parts"].append(spec)
+                "main_part": item["main"],
+                "outer_face_up": item["face_up"],
+                "holds_resection": item["cut"],
+                "arc_from_mm": float(item["lo"]) if np.isfinite(item["lo"]) else None,
+                "arc_to_mm": float(item["hi"]) if np.isfinite(item["hi"]) else None,
+            })
+        for number, build in enumerate(builds, 1):
+            append = vtk.vtkAppendPolyData()
+            for index, corner, turned in build:
+                printed, low, high = printed_parts[index]
+                points = vtk_to_numpy(printed.GetPoints().GetData()).astype(float)
+                points = points - points.min(axis=0)
+                if turned:
+                    points = np.column_stack([points[:, 1], points[:, 0], points[:, 2]])
+                points[:, :2] += corner + BED_MARGIN
+                laid = vtk.vtkPolyData()
+                laid.SetPolys(printed.GetPolys())
+                moved = vtk.vtkPoints()
+                moved.SetData(numpy_to_vtk(points, deep=True))
+                laid.SetPoints(moved)
+                if turned:
+                    # Swapping two axes turns a solid inside out.
+                    flip = vtk.vtkReverseSense()
+                    flip.SetInputData(laid)
+                    flip.ReverseCellsOn()
+                    flip.ReverseNormalsOff()
+                    flip.Update()
+                    laid = flip.GetOutput()
+                append.AddInputData(laid)
+            append.Update()
+            name = f"build-{number:02d}.stl"
+            write_surface_stl(staged / name, append.GetOutput())
+            report["builds"].append({
+                "file": name,
+                "parts": sorted(index + 1 for index, _, _ in build),
+                "tallest_mm": round(max(poses[index].height for index, _, _ in build), 1),
+            })
         # The joint most in need of the right clearance is the most slender one.
         slenderest = min(seams, key=lambda seam: seam.section_modulus_mm3) if seams else None
         fit_test, tried = _fit_test(slenderest, bed) if seams else (None, ())
@@ -1225,8 +1607,11 @@ def export_print_kit(folder, surface, build_mm, *, working_side="auto", cut_poin
         if fit_test is not None:
             write_surface_stl(staged / "fit-test.stl", fit_test)
         (staged / "assembly.json").write_text(json.dumps(report, indent=2) + "\n")
+        main = next((i for i, item in enumerate(built, 1) if item["main"]), None)
+        face_up = main is not None and built[main - 1]["face_up"]
         (staged / "PRINT-AND-ASSEMBLE.txt").write_text(
-            _instructions(len(pieces), bool(len(cut)), supports, side_whole, seams, tried)
+            _instructions(report["parts"], main, KEEP_WHOLE[keep_whole], fill, builds, minutes, seams, tried, side_whole,
+                          face_up)
         )
         # Publish only once everything is complete; never over an earlier kit.
         suffix = 1

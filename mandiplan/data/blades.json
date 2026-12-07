@@ -1,0 +1,203 @@
+{
+  "note": "Saw blades and piezo inserts a fibula or mandible cutting guide can be sized to. cut_mm is the width the blade cuts, the set of its teeth included (its kerf); body_mm the blade's own thickness. A guide's slot is sized to the cut; how far the blade can lean in it, to the body. Where the maker publishes only one, the other is assumed, from the differences Stryker publishes for its own blades (cut minus body 0.10 to 0.26 mm, most 0.13 to 0.26): cut = body + 0.2, or body = cut - 0.2. Measure the blade's cut and enter it when it is not published. Figures from the FDA's Global Unique Device Identification Database (AccessGUDID) and the makers' own documents, read 2026-12-03 to 2026-12-06.",
+  "blades": [
+    {
+      "id": "depuy-532-065",
+      "maker": "DePuy Synthes",
+      "label": "DePuy Synthes 532.065, 14 x 50 mm, 0.6 mm cut",
+      "kind": "oscillating",
+      "cut_mm": 0.6,
+      "body_mm": null,
+      "width_mm": 14.0,
+      "length_mm": 50.0,
+      "sources": [
+        "https://accessgudid.nlm.nih.gov/devices/10886982241016",
+        "https://pmc.ncbi.nlm.nih.gov/articles/PMC10731221/"
+      ],
+      "note": "DePuy labels the cut only. The Colibri II blade size Kwan et al. 2023 tested slot clearance and guide depth with."
+    },
+    {
+      "id": "depuy-532-064",
+      "maker": "DePuy Synthes",
+      "label": "DePuy Synthes 532.064, 10 x 50 mm, 0.6 mm cut",
+      "kind": "oscillating",
+      "cut_mm": 0.6,
+      "body_mm": null,
+      "width_mm": 10.0,
+      "length_mm": 50.0,
+      "sources": [
+        "https://accessgudid.nlm.nih.gov/devices/10886982240996",
+        "https://pmc.ncbi.nlm.nih.gov/articles/PMC7766794/"
+      ],
+      "note": "DePuy labels the cut only."
+    },
+    {
+      "id": "depuy-532-048",
+      "maker": "DePuy Synthes",
+      "label": "DePuy Synthes 532.048, 10 x 30 mm, 0.4 mm cut",
+      "kind": "oscillating",
+      "cut_mm": 0.4,
+      "body_mm": null,
+      "width_mm": 10.0,
+      "length_mm": 30.0,
+      "sources": ["https://accessgudid.nlm.nih.gov/devices/10886982240910"],
+      "note": "DePuy labels the cut only. 30 mm long: short for a fibula guide's depth and the bone together."
+    },
+    {
+      "id": "stryker-micro-sagittal-14-41",
+      "maker": "Stryker",
+      "label": "Stryker micro sagittal, 14.5 x 41 mm, 0.4 body / 0.6 cut",
+      "kind": "oscillating",
+      "cut_mm": 0.6,
+      "body_mm": 0.4,
+      "width_mm": 14.5,
+      "length_mm": 41.0,
+      "sources": ["https://accessgudid.nlm.nih.gov/devices/07613153003489"],
+      "note": "Stryker publishes both the material thickness and the cut thickness."
+    },
+    {
+      "id": "stryker-5301-025-038",
+      "maker": "Stryker",
+      "label": "Stryker 5301-025-038 micro sagittal, 9.5 x 25.5 mm, 0.4 body / 0.6 cut",
+      "kind": "oscillating",
+      "cut_mm": 0.6,
+      "body_mm": 0.4,
+      "width_mm": 9.5,
+      "length_mm": 25.5,
+      "sources": ["https://accessgudid.nlm.nih.gov/devices/07613153003595"],
+      "note": "25.5 mm long: short for a fibula guide's depth and the bone together."
+    },
+    {
+      "id": "stryker-2296-003-254",
+      "maker": "Stryker",
+      "label": "Stryker 2296-003-254 micro sagittal, offset, 19 x 41 mm, 0.51 body / 0.61 cut",
+      "kind": "oscillating",
+      "cut_mm": 0.61,
+      "body_mm": 0.51,
+      "width_mm": 19.0,
+      "length_mm": 41.0,
+      "sources": ["https://accessgudid.nlm.nih.gov/devices/07613154080410"],
+      "note": ""
+    },
+    {
+      "id": "stryker-5400-031-032",
+      "maker": "Stryker",
+      "label": "Stryker 5400-031-032 intra-oral, 11.5 x 7 mm, 0.38 body / 0.51 cut",
+      "kind": "oscillating",
+      "cut_mm": 0.51,
+      "body_mm": 0.38,
+      "width_mm": 11.5,
+      "length_mm": 7.0,
+      "sources": ["https://accessgudid.nlm.nih.gov/devices/04546540467133"],
+      "note": "7 mm deep: for the jaw's cuts, too short to reach through a fibula guide."
+    },
+    {
+      "id": "medtronic-345s130-05f",
+      "maker": "Medtronic Midas Rex",
+      "label": "Medtronic 345S130-05F sagittal, 35 x 13 mm, 0.5 mm",
+      "kind": "oscillating",
+      "cut_mm": null,
+      "body_mm": 0.5,
+      "width_mm": 13.0,
+      "length_mm": 35.0,
+      "sources": ["https://accessgudid.nlm.nih.gov/devices/00763000464363"],
+      "note": "Medtronic gives one thickness, taken as the body; the cut is not published."
+    },
+    {
+      "id": "microaire-1200-038",
+      "maker": "MicroAire",
+      "label": "MicroAire 1200-038 micro sagittal, 9.4 x 25.5 mm, 0.5 mm cut",
+      "kind": "oscillating",
+      "cut_mm": 0.5,
+      "body_mm": null,
+      "width_mm": 9.4,
+      "length_mm": 25.5,
+      "sources": ["https://accessgudid.nlm.nih.gov/devices/00847399000989"],
+      "note": "MicroAire gives the cutting thickness only."
+    },
+    {
+      "id": "conmed-5071-552",
+      "maker": "Conmed (Hall)",
+      "label": "Conmed 5071-552 oscillator, 13.5 x 64 mm, 0.6 mm",
+      "kind": "oscillating",
+      "cut_mm": null,
+      "body_mm": 0.6,
+      "width_mm": 13.5,
+      "length_mm": 64.0,
+      "sources": ["https://accessgudid.nlm.nih.gov/devices/10845854000151"],
+      "note": "Conmed gives one thickness, taken as the body; the cut is not published."
+    },
+    {
+      "id": "conmed-5023-138",
+      "maker": "Conmed (Hall)",
+      "label": "Conmed 5023-138 micro sagittal, 9.5 x 25.5 mm, 0.4 mm",
+      "kind": "oscillating",
+      "cut_mm": null,
+      "body_mm": 0.4,
+      "width_mm": 9.5,
+      "length_mm": 25.5,
+      "sources": ["https://accessgudid.nlm.nih.gov/devices/10845854001974"],
+      "note": "Conmed gives one thickness, taken as the body; the cut is not published."
+    },
+    {
+      "id": "aesculap-gc575r",
+      "maker": "Aesculap",
+      "label": "Aesculap GC575R for the micro-Line GB128R, 25 x 8 mm, 0.5 body / 0.7 cut",
+      "kind": "oscillating",
+      "cut_mm": 0.7,
+      "body_mm": 0.5,
+      "width_mm": 8.0,
+      "length_mm": 25.0,
+      "sources": ["https://accessgudid.nlm.nih.gov/devices/04038653073085"],
+      "note": "Listed as 25/8.0/0.5/0.7 MM, read as length / width / body / cut; Aesculap does not say so."
+    },
+    {
+      "id": "kls-reconguide-spec",
+      "maker": "KLS Martin",
+      "label": "KLS Martin ReconGuide's blade: 0.5 to 0.6 mm with its set, 15 mm wide, 35 mm long or more",
+      "kind": "oscillating",
+      "cut_mm": 0.6,
+      "body_mm": null,
+      "width_mm": 15.0,
+      "length_mm": 35.0,
+      "sources": ["https://www.klsmartin.com/mediathek/90-299-02-05_Mandible_ReconGuide.pdf"],
+      "note": "The blade KLS Martin's reusable fibula and mandible saw guides are made for (brochure 90-299-02-05, pp. 22 and 28); KLS makes no blade of its own in GUDID."
+    },
+    {
+      "id": "mectron-ot7",
+      "maker": "Mectron Piezosurgery",
+      "label": "Mectron OT7 piezo micro-saw, 0.55 mm",
+      "kind": "piezo",
+      "cut_mm": null,
+      "body_mm": 0.55,
+      "width_mm": null,
+      "length_mm": null,
+      "sources": ["https://blueskybio.com/caffeine/uploads/files/documents/us_bro_piezosurgery_inserts.pdf"],
+      "note": "A piezo insert has no tooth set, but it vibrates: the cut is taken as the insert and 0.2 mm, as for a blade whose cut is not published."
+    },
+    {
+      "id": "mectron-ot7s",
+      "maker": "Mectron Piezosurgery",
+      "label": "Mectron OT7S piezo micro-saw, 0.35 mm",
+      "kind": "piezo",
+      "cut_mm": null,
+      "body_mm": 0.35,
+      "width_mm": null,
+      "length_mm": null,
+      "sources": ["https://blueskybio.com/caffeine/uploads/files/documents/us_bro_piezosurgery_inserts.pdf"],
+      "note": "As OT7."
+    },
+    {
+      "id": "mectron-ot6",
+      "maker": "Mectron Piezosurgery",
+      "label": "Mectron OT6 piezo bony saw, 0.75 mm",
+      "kind": "piezo",
+      "cut_mm": null,
+      "body_mm": 0.75,
+      "width_mm": null,
+      "length_mm": null,
+      "sources": ["https://blueskybio.com/caffeine/uploads/files/documents/us_bro_piezosurgery_inserts.pdf"],
+      "note": "As OT7."
+    }
+  ]
+}

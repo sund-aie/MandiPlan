@@ -14,7 +14,20 @@ from vtkmodules.util.numpy_support import vtk_to_numpy
 
 from ..dicom_io import load_folder
 from ..geometry.fibula import DEFAULT_THRESHOLD_HU, find_fibulae
-from ..geometry.fibula_guide import REACH_MM, SLOT_REACH_MM, check_guide, guide_field_on, plan_guide
+from ..geometry.fibula_guide import (
+    BASE_MM,
+    CAGE_GAP_MM,
+    CAGE_TOWER_MM,
+    GAP_MM,
+    REACH_MM,
+    SLOT_PLAY_MM,
+    SLOT_REACH_MM,
+    TOWER_MM,
+    check_guide,
+    guide_field_on,
+    plan_guide,
+    plate_drills,
+)
 from ..geometry.fibula_plan import (
     COURSE_TOLERANCE_MM,
     DISTAL_KEEP_MM,
@@ -28,6 +41,7 @@ from ..geometry.fibula_plan import (
     vessels_in_jaw,
     with_guide,
 )
+from ..instruments import DEFAULT_BLADE, blade_by_id, custom_blade, drill_for, lean_deg
 from ..render.fibula_guide_mesh import clearance_to_bone, guide_grid, guide_polydata
 from ..render.fibula_mesh import coloured, cut_faces, cut_piece, fibula_surface, moved
 
@@ -41,11 +55,39 @@ SETTINGS = {
     "roll_deg": float,
     "pedicle": str,  # "auto", "first" or "second"
     "guide_face": str,  # "lateral" or "anterior": the face the cutting guide sits on
+    "blade_id": str,  # a blade from mandiplan.instruments, or "custom"
+    "custom_cut_mm": float,  # the cut a measured blade makes, for "custom"
+    "slot_play_mm": float,  # room each side of the blade's cut in a slot
+    "guide_kind": str,  # "in_situ": every cut in the leg; "harvest": a harvest guide and a cage
+    "drill_plate_holes": bool,  # drill the bent plate's holes through the guide
+    "screw_mm": float,  # the plate's screws; 0: the size the plate takes
 }
+
+#: The settings that change only the cutting guide, not the plan of pieces:
+#: changing one drops the guide made, and nothing else.
+GUIDE_SETTINGS = frozenset(
+    ("blade_id", "custom_cut_mm", "slot_play_mm", "guide_kind", "drill_plate_holes", "screw_mm")
+)
+
+
+class GuidePart:
+    """One printed part of the cutting guide: the guide, its mesh, and what
+    following its use found."""
+
+    NAMES = {"in_situ": "cutting guide", "harvest": "harvest guide", "cage": "cage"}
+
+    def __init__(self, kind, guide, mesh, check):
+        self.kind, self.guide, self.mesh, self.check = kind, guide, mesh, check
+
+    @property
+    def name(self) -> str:
+        return self.NAMES[self.kind]
 
 
 class FibulaGraft(QObject):
     changed = pyqtSignal()
+    #: The plan of pieces changed (and with it where they lie in the jaw).
+    plan_changed = pyqtSignal()
     leg_view_changed = pyqtSignal()
 
     def __init__(self, session):
@@ -68,11 +110,19 @@ class FibulaGraft(QObject):
         self.roll_deg = 0.0
         self.pedicle = "auto"
         self.guide_face = "lateral"
-        #: The cutting guide, made on demand for the plan as it stands: the guide,
-        #: its mesh, and what following its use found. Dropped when the plan changes.
-        self.guide = None
-        self.guide_check = None
-        self._guide_mesh = None
+        self.blade_id = DEFAULT_BLADE
+        self.custom_cut_mm = 0.6
+        self.slot_play_mm = SLOT_PLAY_MM
+        self.guide_kind = "in_situ"
+        self.drill_plate_holes = True
+        self.screw_mm = 0.0
+        #: The cutting guide, made on demand for the plan as it stands, in its
+        #: parts (one used in the leg; or a harvest guide and a cage), each
+        #: followed in use. Dropped when the plan, the guide's settings or the
+        #: plate whose holes it drills change.
+        self.guide_parts: list[GuidePart] = []
+        #: The plate's holes on the graft that could not be drilled: (hole, why).
+        self.refused_drills: list = []
         self.course = None
         self.plan = None
         #: The guide's other face, and how much fibula the plan would take with it there, mm.
@@ -87,6 +137,7 @@ class FibulaGraft(QObject):
         session.resection_changed.connect(self._jaw_changed)
         session.reconstruction_changed.connect(self._jaw_changed)
         session.reconstruction_edited.connect(self._jaw_changed)
+        session.plate_changed.connect(self._plate_changed)
 
     # -- the leg's scan ---------------------------------------------------------
 
@@ -162,7 +213,21 @@ class FibulaGraft(QObject):
         if name not in SETTINGS:
             raise KeyError(name)
         setattr(self, name, SETTINGS[name](value))
-        self.replan()
+        if name in GUIDE_SETTINGS:
+            self.drop_guide()
+            self.changed.emit()
+        else:
+            self.replan()
+
+    def drop_guide(self) -> None:
+        self.guide_parts = []
+        self.refused_drills = []
+
+    def _plate_changed(self) -> None:
+        # A guide that drills the plate's holes was made for the plate as it was.
+        if self.guide_parts and self.drill_plate_holes:
+            self.drop_guide()
+            self.changed.emit()
 
     def _jaw_changed(self) -> None:
         if self.fibula is not None:
@@ -203,9 +268,13 @@ class FibulaGraft(QObject):
         return "second" if abs(arcs[1] - middle) >= abs(arcs[0] - middle) else "first"
 
     def replan(self) -> None:
-        self.guide = None
-        self.guide_check = None
-        self._guide_mesh = None
+        try:
+            self._replan()
+        finally:
+            self.plan_changed.emit()
+
+    def _replan(self) -> None:
+        self.drop_guide()
         self.course = None
         self.plan = None
         self.other_face = None
@@ -298,32 +367,132 @@ class FibulaGraft(QObject):
 
     # -- the cutting guide ---------------------------------------------------------
 
+    def blade(self):
+        """The blade the guide's slots are sized to."""
+        if self.blade_id == "custom":
+            return custom_blade(self.custom_cut_mm)
+        try:
+            return blade_by_id(self.blade_id)
+        except KeyError:
+            return blade_by_id(DEFAULT_BLADE)
+
+    @property
+    def slot_mm(self) -> float:
+        return self.blade().slot_mm(self.slot_play_mm)
+
+    def blade_lean_lines(self) -> list[str]:
+        """How far the blade can lean in its slots, by the guide's depth there: a
+        bound from the slot's room over the blade's body."""
+        blade = self.blade()
+        slot = self.slot_mm
+        depths = [("in the leg", GAP_MM + BASE_MM + TOWER_MM)]
+        if self.guide_kind == "harvest":
+            depths = [("in the harvest guide", GAP_MM + BASE_MM + TOWER_MM),
+                      ("in the cage", CAGE_GAP_MM + BASE_MM + CAGE_TOWER_MM)]
+        parts = [
+            f"{lean_deg(slot, blade.body_mm, depth):.1f}° {where} ({depth:.0f} mm of guide)"
+            for where, depth in depths
+        ]
+        return [
+            f"Slots {slot:.2f} mm: the blade's {blade.cut_mm:.2f} mm cut and {self.slot_play_mm:.2f} mm each side.",
+            f"A {blade.body_mm:.2f} mm blade body can lean in them at most " + " and ".join(parts) + ".",
+            blade.basis(),
+        ]
+
+    def plate_screws(self):
+        """The plate's screws, mm, and the drill for them (a ``DrillSize``, or None
+        when the plate's system does not list one)."""
+        asset = self.session.plate_asset
+        screw = self.screw_mm or (asset.screw_diameter_mm if asset is not None else 0.0)
+        brand = asset.brand if asset is not None else ""
+        return screw, (drill_for(brand, screw) if screw else None)
+
+    def _plate_holes(self):
+        """The bent plate's holes in the jaw, and why there are none to drill."""
+        if not self.drill_plate_holes:
+            return None, ""
+        bent = self.session.bent_plate
+        if bent is None:
+            return None, "No plate is bent yet (step 4): the guide is made without the plate's holes."
+        screw, drill = self.plate_screws()
+        if drill is None:
+            return None, (
+                f"No drill is listed for {screw:.1f} mm screws in this plate's system: choose the "
+                "screws, and the guide is made without the plate's holes until then."
+            )
+        return (bent.hole_centres, bent.hole_axes, drill.drill_mm), ""
+
     def make_guide(self) -> bool:
         """Make the cutting guide for the plan, at printing resolution, and follow
-        its use: seat it, lift it off, run a blade down every slot, drive every
-        screw. Kept until the plan changes."""
+        its use: seat it, lift it off, run the blade down every slot, drive every
+        screw and drill. A harvest guide and its cage are made together. Kept
+        until the plan, the guide's settings or the plate change."""
         fibula = self.fibula
         if self.plan is None or fibula is None or self.surface is None:
             return False
+        blade = self.blade()
+        holes, why = self._plate_holes()
+        drills, refused = [], []
+        if holes is not None:
+            centres, axes, drill_mm = holes
+            drills, refused = plate_drills(self.plan, self._surface_points, centres, axes, drill_mm)
+        if self.guide_kind == "harvest" and not drills:
+            self.session.message.emit(
+                "A cage holds the graft by the plate's holes drilled through the harvest guide, and "
+                "there are none to drill: " + (why or "none of the plate's holes lands on the graft.")
+            )
+            return False
+        kinds = ("harvest", "cage") if self.guide_kind == "harvest" else ("in_situ",)
+        parts = []
         self.session.busy.emit(True)
         try:
-            guide = plan_guide(self.plan, fibula, self._surface_points, self.guide_face)
-            grid = guide_grid(guide, self.scan, fibula, self.threshold)
-            solid = guide_field_on(guide, grid)
-            mesh = guide_polydata(guide, grid, solid)
-            clear = clearance_to_bone(mesh, self.surface)
-            check = check_guide(guide, self.plan, grid, solid, clear)
+            for kind in kinds:
+                # The cage is pinned through the holes the harvest guide drilled.
+                held = parts[0].guide.drills if kind == "cage" else drills
+                guide = plan_guide(
+                    self.plan, fibula, self._surface_points, self.guide_face,
+                    blade_mm=blade.cut_mm, slot_mm=self.slot_mm, drills=held, kind=kind,
+                )
+                grid = guide_grid(guide, self.scan, fibula, self.threshold)
+                solid = guide_field_on(guide, grid)
+                mesh = guide_polydata(guide, grid, solid)
+                clear = clearance_to_bone(mesh, self.surface)
+                parts.append(GuidePart(kind, guide, mesh, check_guide(guide, self.plan, grid, solid, clear)))
         except ValueError as error:
             self.session.message.emit(f"The cutting guide could not be made: {error}")
             return False
         finally:
             self.session.busy.emit(False)
-        self.guide, self._guide_mesh, self.guide_check = guide, mesh, check
+        self.guide_parts, self.refused_drills = parts, list(refused)
+        if why:
+            self.session.message.emit(why)
         self.changed.emit()
         return True
 
+    @property
+    def guide(self):
+        return self.guide_parts[0].guide if self.guide_parts else None
+
+    @property
+    def guide_check(self):
+        return self.guide_parts[0].check if self.guide_parts else None
+
+    @property
+    def guide_ok(self) -> bool:
+        return bool(self.guide_parts) and all(part.check.ok for part in self.guide_parts)
+
     def guide_mesh(self):
-        return self._guide_mesh
+        """The guide's parts together, as the leg view shows them."""
+        meshes = [part.mesh for part in self.guide_parts]
+        if len(meshes) <= 1:
+            return meshes[0] if meshes else None
+        from vtkmodules.vtkFiltersCore import vtkAppendPolyData
+
+        append = vtkAppendPolyData()
+        for mesh in meshes:
+            append.AddInputData(mesh)
+        append.Update()
+        return append.GetOutput()
 
     # -- what the view shows -------------------------------------------------------
 

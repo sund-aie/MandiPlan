@@ -376,17 +376,59 @@ def test_a_fibula_graft_is_planned_from_a_ct_of_the_legs(window, tmp_path):
     # The cutting guide: made for the plan, followed in use, shown on the leg, written out.
     panel.guide_button.click()
     assert graft.guide_check is not None and graft.guide_check.ok, graft.guide_check.lines()
-    assert "the guide works" in panel.guide_report.text()
+    assert "the cutting guide works" in panel.guide_report.text()
     panel.leg_view.setChecked(True)
     assert view.leg_guide_actor.GetVisibility()
     panel.leg_view.setChecked(False)
-    stl, table = write_fibula_guide(tmp_path / "guide.stl", graft)
-    assert stl.stat().st_size > 10_000
+    stls, table = write_fibula_guide(tmp_path / "guide.stl", graft)
+    assert len(stls) == 1 and stls[0].stat().st_size > 10_000
     text = table.read_text()
     assert DISCLAIMER in text and "lower cut (mm up the fibula)" in text
     assert len([line for line in text.splitlines() if not line.startswith("#")]) == 1 + len(plan.pieces)
     assert write_fibula_pieces(tmp_path / "pieces.stl", graft).stat().st_size > 10_000
+    # Once planned, a plate is bent to the graft: the kept jaw and the pieces.
+    assert panel.plate_on_graft.isChecked() and session.plate_on_graft
+    assert session.graft_jaw_surface() is not None
+    assert session.plate_projector.polydata is session.graft_jaw_surface()
+    panel.plate_on_graft.setChecked(False)
+    assert session.graft_jaw_surface() is None
+    assert session.plate_projector.polydata is session.reconstructed_surface
+    panel.plate_on_graft.setChecked(True)
+
+    # The blade sizes the slots: another blade drops the guide, but not the plan.
+    planned = graft.plan
+    graft.set_setting("blade_id", "stryker-5400-031-032")
+    assert graft.plan is planned and not graft.guide_parts
+    assert graft.slot_mm == pytest.approx(0.51 + 2.0 * graft.slot_play_mm)
+    assert f"Slots {graft.slot_mm:.2f} mm" in panel.guide_report.text()
+    graft.set_setting("blade_id", "custom")
+    graft.set_setting("custom_cut_mm", 0.7)
+    assert graft.slot_mm == pytest.approx(0.7 + 2.0 * graft.slot_play_mm) and panel.custom_cut.isEnabled()
+    graft.set_setting("blade_id", "depuy-532-065")
+    # A harvest guide and its cage hold the graft by the plate's drilled holes:
+    # with the plate's holes on the pieces, both are made and both work in use.
+    graft.set_setting("guide_kind", "harvest")
+    bent, session.bent_plate = session.bent_plate, None
+    assert not graft.make_guide() and not graft.guide_parts
+    session.bent_plate = _plate_on_the_graft(graft)
+    try:
+        assert graft.make_guide(), graft.problem
+        assert [p.kind for p in graft.guide_parts] == ["harvest", "cage"]
+        assert graft.guide_ok, [p.check.lines() for p in graft.guide_parts]
+        harvest, cage = (p.guide for p in graft.guide_parts)
+        assert harvest.drills and {d.hole for d in cage.drills} <= {d.hole for d in harvest.drills}
+        assert "the harvest guide works" in panel.guide_report.text() and "the cage works" in panel.guide_report.text()
+        stls, table = write_fibula_guide(tmp_path / "graft.stl", graft)
+        assert [s.name for s in stls] == ["graft-harvest.stl", "graft-cage.stl"]
+        drills = (tmp_path / "graft-drills.csv").read_text()
+        assert DISCLAIMER in drills
+        assert len([line for line in drills.splitlines() if not line.startswith("#")]) == 1 + len(harvest.drills)
+    finally:
+        session.bent_plate = bent
+        graft.set_setting("guide_kind", "in_situ")
+
     # A change to the plan drops the guide: it was made for the plan as it was.
+    graft.make_guide()
     graft.set_setting("roll_deg", 30.0)
     assert graft.guide is None and graft.guide_check is None
     graft.set_setting("roll_deg", 0.0)
@@ -401,6 +443,27 @@ def test_a_fibula_graft_is_planned_from_a_ct_of_the_legs(window, tmp_path):
     assert graft.plan is None and "cuts" in graft.problem
     assert not view.fibula_pieces_actor.GetVisibility()
     graft.set_scan(None)
+
+
+def _plate_on_the_graft(graft):
+    """A stand-in for a bent plate: two holes on each piece's outer face as it
+    lies in the jaw, a third and two thirds along it, axes out of the bone."""
+    from types import SimpleNamespace
+
+    fibula, points = graft.fibula, graft._surface_points
+    centres, axes = [], []
+    for piece in graft.plan.pieces:
+        lo, hi = sorted((piece.s_distal, piece.s_proximal))
+        for s_mm in (lo + (hi - lo) / 3.0, lo + 2.0 * (hi - lo) / 3.0):
+            line = fibula.point_at(float(s_mm))
+            side = fibula.side_at(float(s_mm), graft.guide_face)
+            rel = points - line
+            near = np.abs(rel @ (fibula.point_at(float(s_mm) + 1.0) - line)) < 1.0
+            near &= np.linalg.norm(rel - np.outer(rel @ side, side), axis=1) < 3.0
+            out = float((rel[near] @ side).max())
+            centres.append(piece.to_jaw.apply(line + (out + 1.5) * side))
+            axes.append(piece.to_jaw.rotation @ side)
+    return SimpleNamespace(hole_centres=np.array(centres), hole_axes=np.array(axes))
 
 
 def test_a_defect_across_the_midline_is_reported_as_partly_unmirrorable(window):
@@ -508,15 +571,16 @@ def test_choosing_a_plate_drives_the_pitch_and_the_fit(window, tmp_path):
 
     session = window.session
     panel = window.plate_panel
-    panel.family_box.setCurrentIndex(panel.family_box.findData("generic-recon-2.8"))
+    panel.brand_box.setCurrentIndex(panel.brand_box.findData("Medartis MODUS 2"))
+    panel.family_box.setCurrentIndex(panel.family_box.findData("medartis-modus2-1-5-straight"))
 
     asset = session.plate_asset
-    assert asset.family == "generic-recon-2.8"
+    assert asset.family == "medartis-modus2-1-5-straight"
     assert session.plate_system.hole_pitch_mm == pytest.approx(asset.hole_pitch_mm)
     assert session.plate.pitch_mm == pytest.approx(asset.hole_pitch_mm)
     assert session.plate_plan.pitch_mm == pytest.approx(asset.hole_pitch_mm)
     # The lengths on offer are the lengths the library has in this family.
-    assert set(session.plate_system.hole_counts) == {11, 17}
+    assert set(session.plate_system.hole_counts) == {4, 6, 16, 21}
 
     fit = session.fit
     assert fit is not None
@@ -549,18 +613,22 @@ def test_choosing_a_plate_drives_the_pitch_and_the_fit(window, tmp_path):
     assert "distance_from_hole_1_mm" in text
     assert session.plate_system.name in text
 
-    panel.family_box.setCurrentIndex(panel.family_box.findData("generic-recon-2.4-lp"))
+    panel.brand_box.setCurrentIndex(panel.brand_box.findData("KLS Martin LevelOne"))
+    panel.family_box.setCurrentIndex(panel.family_box.findData("levelone-reconstruction-plate-2-7-3-straight-n-0"))
 
 
 def test_the_panel_follows_a_plate_chosen_elsewhere(window):
     """Choosing a plate from code (or 'use the length that fits') shows in the panel."""
     session = window.session
     panel = window.plate_panel
-    session.set_plate_asset("generic-recon-2.4-lock-16h")
-    assert panel.family_box.currentData() == "generic-recon-2.4-lock"
-    assert panel.model_box.currentData() == "generic-recon-2.4-lock-16h"
-    session.set_plate_asset("generic-recon-2.4-lp-12h")
-    assert panel.model_box.currentData() == "generic-recon-2.4-lp-12h"
+    session.set_plate_asset("levelone-reconstruction-plate-2-7-3-straight-n-0-16h")
+    assert panel.family_box.currentData() == "levelone-reconstruction-plate-2-7-3-straight-n-0"
+    assert panel.model_box.currentData() == "levelone-reconstruction-plate-2-7-3-straight-n-0-16h"
+    session.set_plate_asset("medartis-modus2-1-5-straight-16h")
+    assert panel.brand_box.currentData() == "Medartis MODUS 2"
+    assert panel.model_box.currentData() == "medartis-modus2-1-5-straight-16h"
+    session.set_plate_asset("levelone-reconstruction-plate-2-7-3-straight-n-0-12h")
+    assert panel.model_box.currentData() == "levelone-reconstruction-plate-2-7-3-straight-n-0-12h"
 
 
 def test_changing_the_bending_kit_changes_the_instructions(window):
@@ -808,12 +876,104 @@ def test_dragging_the_view_never_adds_plate_points(window):
     assert len(session.plate_points) == before
 
 
+def test_the_plate_is_dragged_along_the_jaw_and_fitted_where_it_is_left(window, qt_app):
+    """Asked for: the automatic placement put the plate on one side when the work was at
+    the front, and the only way to move it was to draw a path by hand. Now it can be
+    taken hold of and dragged along the jaw, fitted to the bone as it goes."""
+    from PyQt6.QtCore import QPoint, Qt
+    from PyQt6.QtTest import QTest
+
+    session, view = window.session, window.view3d
+    iren, renderer = view.interactor, view.renderer
+    window.toolbox.setCurrentIndex(4)
+    window.set_mode(Mode.NAVIGATE)
+    was = session.plate_asset.id
+    # The phantom's jaw is short: a short plate, with room to slide along it.
+    session.set_plate_asset("levelone-fracture-plate-2-straight-n-0-4h")
+    assert session.place_plate_automatically(forget_drag=True)
+    placed, route = session.plate_placement, session.plate_route
+    before = 0.5 * (placed.arcs_mm[0] + placed.arcs_mm[-1])
+    half = 0.5 * abs(placed.arcs_mm[-1] - placed.arcs_mm[0])
+    assert route.s[-1] - route.s[0] > 2.0 * half + 20.0
+    # Looking square at the plate's outer face, from its middle.
+    mid = len(placed.points) // 2
+    at = 0.5 * (placed.points[mid - 1] + placed.points[mid])
+    camera = renderer.GetActiveCamera()
+    camera.SetFocalPoint(*at)
+    camera.SetPosition(*(at + 260.0 * placed.outward[mid]))
+    camera.SetViewUp(0.0, 0.0, 1.0)
+    renderer.ResetCameraClippingRange()
+    view.render()
+    qt_app.processEvents()
+    ratio = iren.devicePixelRatioF()
+
+    def screen(point):
+        renderer.SetWorldPoint(*point, 1.0)
+        renderer.WorldToDisplay()
+        x, y, _ = renderer.GetDisplayPoint()
+        return QPoint(int(round(x / ratio)), int(round(iren.height() - 1 - y / ratio)))
+
+    # Towards the middle of the jaw, 12 mm along it, or as far as there is room.
+    way = 1.0 if before < 0.5 * (route.s[0] + route.s[-1]) else -1.0
+    wanted = float(np.clip(before + 12.0 * way, route.s[0] + half + 2.0, route.s[-1] - half - 2.0))
+    assert abs(wanted - before) > 6.0
+    target = route.points[int(np.argmin(np.abs(route.s - wanted)))]
+    grab, drop = screen(at + 1.0 * placed.outward[mid]), screen(target)
+    eye = np.array(camera.GetPosition())
+    left, none = Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
+
+    # A click on the plate is not a drag: nothing moves.
+    QTest.mousePress(iren, left, none, grab)
+    QTest.mouseRelease(iren, left, none, grab)
+    assert session.plate_centre_s is None
+    assert np.allclose(camera.GetPosition(), eye)
+
+    QTest.mousePress(iren, left, none, grab)
+    for t in np.linspace(0.1, 1.0, 8):
+        QTest.mouseMove(iren, grab + (drop - grab) * float(t))
+        qt_app.processEvents()
+    QTest.mouseRelease(iren, left, none, drop)
+    qt_app.processEvents()
+    assert np.allclose(camera.GetPosition(), eye), "the plate moved, not the view"
+    assert session.plate_centre_s == pytest.approx(wanted, abs=3.0)
+    moved = session.plate_placement
+    assert 0.5 * (moved.arcs_mm[0] + moved.arcs_mm[-1]) == pytest.approx(session.plate_centre_s, abs=1.0)
+    assert moved.reversed == placed.reversed, "the same way round"
+    assert session.plate_auto and session.plate_course_notes == [session.DRAGGED_NOTE]
+    assert (session.bent_plate or session.fitted_plate) is not None, "fitted to the bone there"
+    dragged_to = session.plate_centre_s
+
+    # It stays there when the plan places the plate again, as it does when a cut moves.
+    session._replace_plate()
+    assert session.plate_centre_s == dragged_to
+    again = session.plate_placement
+    assert 0.5 * (again.arcs_mm[0] + again.arcs_mm[-1]) == pytest.approx(dragged_to, abs=1.0)
+    # Undo puts it back where it was, and the panel no longer says it was dragged.
+    session.undo()
+    assert session.plate_centre_s is None
+    assert session.plate_placement is placed and session.plate_course_notes != [session.DRAGGED_NOTE]
+    assert np.allclose(session.plate_points, placed.points)
+    # Placing it again from the panel lets the plan choose.
+    session.drag_plate_to(target)  # not held: nothing happens
+    assert session.plate_centre_s is None
+    # A path drawn by hand is the operator's own: it is not dragged.
+    session.add_plate_point(target)
+    assert not session.plate_auto and not session.can_drag_plate and not session.begin_plate_drag()
+    session.undo()
+    window.plate_panel.place_button.click()
+    assert session.plate_centre_s is None
+    back = session.plate_placement
+    assert 0.5 * (back.arcs_mm[0] + back.arcs_mm[-1]) == pytest.approx(before, abs=1.0)
+    session.set_plate_asset(was)
+
+
 def test_plates_are_chosen_by_brand_then_shape_then_length(window):
     """Brand, Plate (shape) and Length (holes) are three choices in that order."""
     panel = window.plate_panel
     brands = [panel.brand_box.itemText(i) for i in range(panel.brand_box.count())]
-    assert brands[0] == "Generic" and "KLS Martin LevelOne" in brands
-    assert "DePuy Synthes MatrixMANDIBLE" in brands
+    assert "KLS Martin LevelOne" in brands and "Medartis MODUS 2" in brands
+    # Only real plates: no generic library, and no range that cannot be scaled.
+    assert "Generic" not in brands and "DePuy Synthes MatrixMANDIBLE" not in brands
     panel.brand_box.setCurrentIndex(panel.brand_box.findData("KLS Martin LevelOne"))
     shapes = [panel.family_box.itemText(i) for i in range(panel.family_box.count())]
     assert window.session.plate_asset.brand == "KLS Martin LevelOne"
@@ -827,10 +987,10 @@ def test_plates_are_chosen_by_brand_then_shape_then_length(window):
     assert lengths and lengths[0].startswith("26 holes")
     assert window.session.plate_asset.colour != window.session.plate_asset.__class__.colour
     # A plate chosen elsewhere brings its brand with it.
-    window.session.set_plate_asset("generic-recon-2.4-lock-16h")
+    window.session.set_plate_asset("medartis-modus2-1-5-straight-16h")
     panel.refresh_library()
-    assert panel.brand_box.currentData() == "Generic"
-    assert panel.family_box.currentData() == "generic-recon-2.4-lock"
+    assert panel.brand_box.currentData() == "Medartis MODUS 2"
+    assert panel.family_box.currentData() == "medartis-modus2-1-5-straight"
 
 
 # -- the plate places itself -------------------------------------------------
@@ -849,7 +1009,7 @@ def test_choosing_a_plate_is_all_it_takes(window):
     session = _fresh_plate_session(window)
     panel = window.plate_panel
     assert not session.plate_points or session.frames is not None
-    session.set_plate_asset("generic-recon-2.4-lock-10h", length_chosen=True)
+    session.set_plate_asset("levelone-reconstruction-plate-2-7-3-straight-n-0-12h", length_chosen=True)
     assert session.plate_auto and session.plate_plan is not None and session.plate_mesh() is not None
     verdict = session.plate_verdict
     assert verdict is not None and verdict.holes
@@ -865,7 +1025,7 @@ def test_choosing_a_plate_is_all_it_takes(window):
 
 def test_drawing_by_hand_takes_over_from_the_automatic_plate(window):
     session = _fresh_plate_session(window)
-    session.set_plate_asset("generic-recon-2.4-lock-10h", length_chosen=True)
+    session.set_plate_asset("levelone-reconstruction-plate-2-7-3-straight-n-0-12h", length_chosen=True)
     automatic = len(session.plate_points)
     assert session.plate_auto and automatic >= 2
     session.add_plate_point(session.plate_points[0])
@@ -882,7 +1042,7 @@ def test_a_plate_that_will_not_do_shows_a_red_sign(window):
         i = frames.index_of(s)
         session.add_plane(frames.points[i], (-1.0 if flip else 1.0) * frames.tangents[i])
     try:
-        session.set_plate_asset("generic-miniplate-2.0-4h", length_chosen=True)
+        session.set_plate_asset("levelone-miniplate-1-straight-n-0-4h", length_chosen=True)
         verdict = session.plate_verdict
         assert verdict is not None and verdict.level == "bad" and verdict.headline == "Not applicable"
         assert "#c62828" in panel.sign.styleSheet()
@@ -897,7 +1057,7 @@ def test_the_bends_can_be_rehearsed_on_the_keys_from_a_fresh_plate(window):
     session = _fresh_plate_session(window)
     panel = window.plate_panel
     session.set_bending_kit("synthes-329-142")
-    session.set_plate_asset("generic-recon-2.4-lock-10h", length_chosen=True)
+    session.set_plate_asset("levelone-reconstruction-plate-2-7-3-straight-n-0-12h", length_chosen=True)
     panel.guide_toggle.setChecked(True)
     assert session.guide_view_on
     assert not window.view3d.bone_actor.GetVisibility()
@@ -961,7 +1121,7 @@ def test_a_long_plate_runs_from_the_neck_and_its_excess_is_cut_off(window):
     try:
         assert defect is not None
         stock = max(
-            (a for a in load_assets() if a.family == "generic-recon-2.4-lp"), key=lambda a: a.hole_count
+            (a for a in load_assets() if a.family == "levelone-reconstruction-plate-2-7-3-straight-n-0"), key=lambda a: a.hole_count
         )
         session.set_plate_asset(stock.id, length_chosen=True)
         active = session.active_plate_asset
@@ -1002,16 +1162,16 @@ def test_a_plate_that_cannot_reach_from_the_neck_says_so(window):
     session = _fresh_plate_session(window)
     _with_a_cut(session, at=0.45)
     try:
-        session.set_plate_asset("generic-recon-2.4-lock-10h", length_chosen=True)
+        session.set_plate_asset("levelone-reconstruction-plate-2-7-3-straight-n-0-12h", length_chosen=True)
         assert any("centred on the resection" in note for note in session.plate_verdict.notes)
-        assert session.active_plate_asset.hole_count == 10
+        assert session.active_plate_asset.hole_count == 12
     finally:
         session.clear_planes()
 
 
 def test_the_bender_can_be_measured_and_the_keys_follow(window):
     session = _fresh_plate_session(window)
-    session.set_plate_asset("generic-recon-2.4-lock-10h", length_chosen=True)
+    session.set_plate_asset("levelone-reconstruction-plate-2-7-3-straight-n-0-12h", length_chosen=True)
     panel = window.export_panel
     session.set_bending_kit("synthes-329-142")
     assert panel.head_spins["lobe_spacing_mm"].isEnabled()
@@ -1027,7 +1187,7 @@ def test_the_bender_can_be_measured_and_the_keys_follow(window):
 
 def test_pin_play_and_extra_overbend_reach_the_keys(window):
     session = _fresh_plate_session(window)
-    session.set_plate_asset("generic-recon-2.4-lock-10h", length_chosen=True)
+    session.set_plate_asset("levelone-reconstruction-plate-2-7-3-straight-n-0-12h", length_chosen=True)
     session.set_bending_kit("synthes-329-142")
     before = session.bending_guide()
     session.set_guide_setting("guide_pin_play_mm", 0.2)
@@ -1046,7 +1206,7 @@ def test_pin_play_and_extra_overbend_reach_the_keys(window):
 
 def test_a_kit_with_no_key_keeps_its_plain_bench_steps(window):
     session = _fresh_plate_session(window)
-    session.set_plate_asset("generic-recon-2.4-lock-10h", length_chosen=True)
+    session.set_plate_asset("levelone-reconstruction-plate-2-7-3-straight-n-0-12h", length_chosen=True)
     wire = next(kit for kit in load_kits() if kit.head.kind == "none")
     session.set_bending_kit(wire.id)
     try:
@@ -1058,7 +1218,7 @@ def test_a_kit_with_no_key_keeps_its_plain_bench_steps(window):
 def test_rehearsing_with_a_kit_that_has_no_keys_says_why(window):
     session = _fresh_plate_session(window)
     panel = window.plate_panel
-    session.set_plate_asset("generic-recon-2.4-lock-10h", length_chosen=True)
+    session.set_plate_asset("levelone-reconstruction-plate-2-7-3-straight-n-0-12h", length_chosen=True)
     wire = next(kit for kit in load_kits() if kit.head.kind == "none")
     session.set_bending_kit(wire.id)
     said = []

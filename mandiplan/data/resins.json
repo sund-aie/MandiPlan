@@ -1,0 +1,90 @@
+{
+  "note": "Printing resins a bending key can be made of, with the strength each is known to have and where the figure comes from. flexural_mpa is the strength in bending as printed, or the tensile strength where only that is published (then said in the note); after_steam_121_mpa and after_steam_134_mpa are the same after one autoclave cycle at that temperature, where someone has measured it. Where nobody has, a key's strength after steam is taken as STEAM_FACTOR of the printed figure (0.7: Loctite MED413 kept 70 to 72 percent of its yield stress after steam). Data-sheet figures are for the maker's own printer, wash and cure; the one independent test of a guide resin printed on an Asiga measured a third of what the data sheets claim, so a coupon printed and cured on the printer in use is the figure to trust. Read 2026-12-03 to 2026-12-06.",
+  "default": "asiga-dentaguide",
+  "resins": [
+    {
+      "id": "asiga-dentaguide",
+      "name": "Asiga DentaGUIDE, as tested on an Asiga MAX UV",
+      "maker": "Asiga",
+      "flexural_mpa": 33.3,
+      "after_steam_121_mpa": 48.7,
+      "after_steam_134_mpa": 37.5,
+      "modulus_mpa": 1097,
+      "basis": "measured",
+      "medical": true,
+      "for_asiga": true,
+      "sources": ["https://pmc.ncbi.nlm.nih.gov/articles/PMC9144921/"],
+      "note": "Asiga publishes no strength for DentaGUIDE. Pop et al. 2022 printed it on an Asiga MAX UV and measured 33.3 MPa in bending (modulus 1097 MPa), 48.7 after 121 C steam and 37.5 after 134 C; their post-cure was at 405 nm for a resin made for 385 nm, which may explain part of the low figure. Whole guides crushed at 77 N."
+    },
+    {
+      "id": "keystone-keyguide",
+      "name": "Keystone KeyGuide",
+      "maker": "Keystone Industries",
+      "flexural_mpa": 106.0,
+      "after_steam_121_mpa": null,
+      "after_steam_134_mpa": null,
+      "modulus_mpa": 2400,
+      "basis": "data sheet",
+      "medical": true,
+      "for_asiga": false,
+      "sources": ["https://cdn.goengineer.com/keyguide-technical-data-sheet.pdf"],
+      "note": "Data sheet, ASTM D790; elongation 6.3 percent; called autoclavable, with no figure after steam. Keystone: properties vary with the printer, orientation, post-cure and cleaning."
+    },
+    {
+      "id": "liqcreate-biomed-clear",
+      "name": "Liqcreate Bio-Med Clear",
+      "maker": "Liqcreate",
+      "flexural_mpa": 89.0,
+      "after_steam_121_mpa": 80.0,
+      "after_steam_134_mpa": 75.0,
+      "modulus_mpa": 2200,
+      "basis": "data sheet",
+      "medical": true,
+      "for_asiga": true,
+      "sources": ["https://www.liqcreate.com/downloads/tds/TDS%20Liqcreate%20Bio-Med%20Clear%20%5BV3%2027-11-2023%5D.pdf"],
+      "note": "Data sheet V3 (27-11-2023), ASTM D790, cured 30 min at 60 C in the maker's cure unit; listed for the Asiga UV series. Heat deflection 62 C: a key may warp in the autoclave even where its strength holds."
+    },
+    {
+      "id": "nextdent-sg",
+      "name": "NextDent SG",
+      "maker": "NextDent (3D Systems)",
+      "flexural_mpa": 85.0,
+      "after_steam_121_mpa": null,
+      "after_steam_134_mpa": null,
+      "modulus_mpa": 2118,
+      "basis": "reseller",
+      "medical": true,
+      "for_asiga": false,
+      "sources": ["https://medimatch.co.uk/product/3d-printing-materials/nextdent-sg-surgical-guide/"],
+      "note": "A reseller's figure (ISO 20795-1); the maker's own data sheet was not found."
+    },
+    {
+      "id": "loctite-med413",
+      "name": "Loctite 3D MED413 (tough)",
+      "maker": "Henkel",
+      "flexural_mpa": 40.0,
+      "after_steam_121_mpa": 28.0,
+      "after_steam_134_mpa": 28.8,
+      "modulus_mpa": 1500,
+      "basis": "data sheet",
+      "medical": true,
+      "for_asiga": false,
+      "sources": ["https://dm.henkel-dam.com/is/content/henkel/Loctite-3D-MED413-HDT60-High-Tough"],
+      "note": "Tensile strength 40 to 48 MPa (no flexural figure), taken at its lowest; elongation 40 to 55 percent, so it dents before it cracks. After steam its yield stress kept 70 percent (121 C) and 72 percent (134 C); unchanged after ethylene oxide. Henkel's figures hold for its own printer and cure unit, not an Asiga."
+    },
+    {
+      "id": "liqcreate-strong-x",
+      "name": "Liqcreate Strong-X (not for medical use)",
+      "maker": "Liqcreate",
+      "flexural_mpa": 121.0,
+      "after_steam_121_mpa": null,
+      "after_steam_134_mpa": null,
+      "modulus_mpa": 3100,
+      "basis": "data sheet",
+      "medical": false,
+      "for_asiga": true,
+      "sources": ["https://www.liqcreate.com/downloads/tds/TDS%20Liqcreate%20Strong-X%20V4%20June2021.pdf"],
+      "note": "Data sheet V4 (June 2021), 121 to 130 MPa after 30 min at 60 C; brittle (notched impact 17 to 20 J/m); no biocompatibility claim: for bench keys and trials, not for theatre."
+    }
+  ]
+}

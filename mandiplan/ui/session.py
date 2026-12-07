@@ -47,6 +47,7 @@ from ..geometry.auto_plate import (
     place_chain,
     plate_turns,
     recommend_length,
+    route_position,
 )
 from ..geometry.plate_bend import (
     BentPlate,
@@ -62,7 +63,9 @@ from ..geometry.plate_fit import (
     rigid_fit,
 )
 from ..materials import Alloy, alloy_by_id
-from ..plate_assets import PlateAsset, asset_by_id, assets_in_family, hole_length_mm, load_asset_mesh, load_assets
+from ..plate_assets import (
+    PlateAsset, asset_by_id, assets_in_family, default_asset, hole_length_mm, load_asset_mesh, load_assets,
+)
 from ..geometry.resection import (
     CutPlane,
     PlanePlacement,
@@ -92,6 +95,14 @@ from ..render.surface import (
 )
 
 
+def vtk_polydata_copy(polydata):
+    from vtkmodules.vtkCommonDataModel import vtkPolyData
+
+    out = vtkPolyData()
+    out.DeepCopy(polydata)
+    return out
+
+
 @dataclass
 class CprSettings:
     step_mm: float = constants.CPR_STEP_MM
@@ -118,6 +129,12 @@ class _Snapshot:
     plate_normals: list
     cut_applied: bool
     plate_auto: bool = False
+    plate_centre_s: float | None = None
+    plate_reversed: bool | None = None
+    # Where the plan put the plate, along which route, and what it said of it.
+    plate_placement: object = None
+    plate_route: object = None
+    plate_course_notes: tuple = ()
 
 
 @dataclass
@@ -284,6 +301,16 @@ class Session(QObject):
         #: "neck": from the condylar neck past the far cut. "centred": on the resection.
         self.plate_course = "neck"
         self.plate_course_notes: list[str] = []
+        #: Where the operator dragged the plate's middle to, an arc position on the arch
+        #: curve, and which way round it lay. The plate stays there when the cuts, the
+        #: jaw or the plate change; None until it is dragged, and after it is placed
+        #: automatically again.
+        self.plate_centre_s: float | None = None
+        self._plate_reversed: bool | None = None
+        self._dragging_plate = False
+        self._drag_timer = QTimer(self)
+        self._drag_timer.setSingleShot(True)
+        self._drag_timer.timeout.connect(self._place_where_dragged)
         self._retained_by_hand = False
         self._trim_first = 0
         #: Whether this plate will do here, hole by hole. See ``geometry/auto_plate``.
@@ -305,6 +332,13 @@ class Session(QObject):
         #: Added to every key's stop, if the fit test shows this plate springs back
         #: more than the estimate allows for, degrees.
         self.guide_extra_overbend_deg = 0.0
+        #: What the keys are printed in and how they are sterilised, for their strength;
+        #: and, for a resin of one's own, the strength its test bars broke at, MPa.
+        from ..resins import DEFAULT_STERILISATION, default_resin
+
+        self.guide_resin_id = default_resin().id
+        self.guide_sterilisation = DEFAULT_STERILISATION
+        self.guide_resin_tested_mpa = 50.0
         #: The bender's head as measured, in place of what the kit says.
         self.guide_head = None
         #: The printer last chosen, for the keys as for the jaw.
@@ -322,8 +356,8 @@ class Session(QObject):
         self._marking_cache: dict[str, tuple] = {}
         self.plate_fit_warnings: list[str] = []
         self.plate_fit_problems: list[str] = []
-        if load_assets():
-            self.plate_asset = load_assets()[0]
+        if default_asset() is not None:
+            self.plate_asset = default_asset()
             self._adopt_asset(self.plate_asset)
 
         self._undo: list[_Snapshot] = []
@@ -333,6 +367,12 @@ class Session(QObject):
         from .fibula_session import FibulaGraft
 
         self.fibula = FibulaGraft(self)
+        #: Once a fibula graft is planned the plate is bent to it: to the kept jaw
+        #: and the graft's pieces where the plan sets them, the bone it is screwed
+        #: to, rather than to the mirrored jaw the pieces approximate.
+        self.plate_on_graft = True
+        self._graft_jaw = None
+        self.fibula.plan_changed.connect(self._graft_plan_changed)
 
     # -- volume -----------------------------------------------------------
 
@@ -369,6 +409,8 @@ class Session(QObject):
         self._retained_by_hand = False
         self._trim_first = 0
         self.plate_course_notes = []
+        self.plate_centre_s = None
+        self._plate_reversed = None
         self.fitted_hole_plan = None
         self.fitted_plate = None
         self.bent_plate = None
@@ -1154,6 +1196,60 @@ class Session(QObject):
         self.reconstruction_edited.emit()
         self._refit_on_jaw_change()
 
+    def graft_jaw_surface(self):
+        """The jaw as the fibula graft rebuilds it: the mandible kept outside the
+        cuts, and the fibula's pieces where the plan puts them. None until a
+        graft is planned, or when the plate is to follow the mirrored jaw."""
+        graft = getattr(self, "fibula", None)
+        if (
+            not getattr(self, "plate_on_graft", False)
+            or graft is None
+            or graft.plan is None
+            or not graft.pieces_in_jaw
+            or self.surface is None
+            or len(self.planes) != 2
+        ):
+            return None
+        key = (id(graft.plan), id(self.surface))
+        if self._graft_jaw is None or self._graft_jaw[0] != key:
+            from vtkmodules.vtkFiltersCore import vtkAppendPolyData, vtkPolyDataNormals
+
+            append = vtkAppendPolyData()
+            append.AddInputData(clip_closed(self.surface, self.planes, keep_resected=False))
+            for piece in graft.pieces_in_jaw:
+                append.AddInputData(piece)
+            normals = vtkPolyDataNormals()
+            normals.SetInputConnection(append.GetOutputPort())
+            normals.ComputePointNormalsOn()
+            normals.SplittingOff()
+            normals.ConsistencyOn()
+            normals.AutoOrientNormalsOff()
+            normals.Update()
+            out = vtk_polydata_copy(normals.GetOutput())
+            self._graft_jaw = (key, out)
+        return self._graft_jaw[1]
+
+    def set_plate_on_graft(self, enabled: bool) -> None:
+        if bool(enabled) == self.plate_on_graft:
+            return
+        self.plate_on_graft = bool(enabled)
+        self._graft_plan_changed()
+
+    def _graft_plan_changed(self) -> None:
+        """The fibula's plan moved its pieces: a plate bent to them follows, and
+        one bent to the mirrored jaw moves onto the graft once it is planned."""
+        was_on_graft = self._graft_jaw is not None
+        self._graft_jaw = None
+        if not self.plate_points:
+            return
+        if not was_on_graft and self.graft_jaw_surface() is None:
+            return
+        self._plate_projector = None
+        if self.plate_auto:
+            self.place_plate_automatically(quiet=True)
+        else:
+            self._refit_on_jaw_change()
+
     def _refit_on_jaw_change(self):
         if self.plate_plan is not None:
             self.update_plate_fit()
@@ -1164,8 +1260,11 @@ class Session(QObject):
     def plate_projector(self) -> SurfaceProjector | None:
         """Projects plate path clicks onto the bone the plate will sit on:
         the reconstructed jaw once there is one, since the plate spans the
-        rebuilt segment, and the patient's own bone before that."""
-        surface = self.reconstructed_surface
+        rebuilt segment, and the patient's own bone before that. With a fibula
+        graft planned, the kept jaw and the graft's pieces."""
+        surface = self.graft_jaw_surface()
+        if surface is None:
+            surface = self.reconstructed_surface
         if surface is None:
             surface = self.retained_surface if self.cut_applied else self.surface
         if surface is None or not surface.GetNumberOfPoints():
@@ -1205,12 +1304,35 @@ class Session(QObject):
         self.plate_changed.emit()
 
     def set_guide_setting(self, name: str, value: float) -> None:
-        """Pin play or extra overbend, for the keys."""
-        if name not in ("guide_pin_play_mm", "guide_extra_overbend_deg"):
+        """Pin play, extra overbend or a tested resin's strength, for the keys."""
+        if name not in ("guide_pin_play_mm", "guide_extra_overbend_deg", "guide_resin_tested_mpa"):
             raise ValueError(name)
         setattr(self, name, float(value))
         self._update_fit()
         self.plate_changed.emit()
+
+    def set_guide_choice(self, name: str, value: str) -> None:
+        """The keys' resin (an id from ``data/resins.json``, or "custom") or sterilisation."""
+        from ..resins import STERILISATIONS, resin_by_id
+
+        if name == "guide_resin_id":
+            if value != "custom":
+                resin_by_id(value)
+        elif name == "guide_sterilisation":
+            if value not in STERILISATIONS:
+                raise ValueError(value)
+        else:
+            raise ValueError(name)
+        setattr(self, name, str(value))
+        self.plate_changed.emit()
+
+    def guide_resin(self):
+        """The resin the keys are printed in."""
+        from ..resins import custom_resin, resin_by_id
+
+        if self.guide_resin_id == "custom":
+            return custom_resin(self.guide_resin_tested_mpa)
+        return resin_by_id(self.guide_resin_id)
 
     def _update_fit(self) -> None:
         self.fit = None
@@ -1242,7 +1364,9 @@ class Session(QObject):
             self.fit.problems = [v for v in self.fit.problems if "land on retained bone" not in v]
             self.fit.problems.extend(v for v in measured.problems if "land on retained bone" in v)
         self.steps = generate_steps(plan, self.plate_system, self.bending_kit, self.fit)
-        if self.bent_plate is not None and not self.plate_system.is_custom:
+        # While the plate is dragged, the keys wait: they take half of each refit, and are
+        # planned where it is let go.
+        if self.bent_plate is not None and not self.plate_system.is_custom and not self._dragging_plate:
             from ..bending_steps import steps_from_guide
             try:
                 guide = self.bending_guide()
@@ -1264,6 +1388,8 @@ class Session(QObject):
         if self.plate_auto:
             # Drawing by hand takes over from the automatic placement.
             self.plate_auto = False
+            self.plate_centre_s = None
+            self._plate_reversed = None
             self.plate_points.clear()
             self.plate_normals.clear()
         point, _ = projector.project(world_point)
@@ -1283,6 +1409,8 @@ class Session(QObject):
     def clear_plate_path(self) -> None:
         self._push_undo()
         self.plate_auto = False
+        self.plate_centre_s = None
+        self._plate_reversed = None
         self.plate_points.clear()
         self.plate_normals.clear()
         self.update_plate_plan()
@@ -1321,15 +1449,25 @@ class Session(QObject):
         return None
 
     def _route_surface(self):
+        graft = self.graft_jaw_surface()
+        if graft is not None:
+            return graft
         return self.reconstructed_surface if self.reconstructed_surface is not None else self.surface
 
-    def place_plate_automatically(self, quiet: bool = False) -> bool:
+    #: What the plate panel says of a plate the operator dragged into place.
+    DRAGGED_NOTE = "Where you dragged it. Place this plate on the jaw again to let the plan choose."
+
+    def place_plate_automatically(self, quiet: bool = False, forget_drag: bool = False) -> bool:
         """Put the chosen plate where it belongs: no clicks on the bone.
 
-        The length is chosen too, unless the operator picked one. Returns
-        False, with the reason shown unless ``quiet``, if there is nothing to
-        place it on yet.
+        The length is chosen too, unless the operator picked one. A plate the
+        operator dragged stays centred where it was left, as it is, unless
+        ``forget_drag``. Returns False, with the reason shown unless ``quiet``,
+        if there is nothing to place it on yet.
         """
+        if forget_drag:
+            self.plate_centre_s = None
+            self._plate_reversed = None
         if self.volume is None:
             if not quiet:
                 self.message.emit("Open a scan first.")
@@ -1347,12 +1485,15 @@ class Session(QObject):
                     "curve along it (steps 1 and 2)."
                 )
             return False
-        vertices = vtk_to_numpy(surface.GetPoints().GetData()).astype(float)
-        route = jaw_route(vertices, self.frames, asset.width_mm, self._in_plane_turn_limit(asset))
+        route = self._plate_route_now()
         if route is None:
             if not quiet:
                 self.message.emit("No route for a plate could be found along this jaw.")
             return False
+        if self.plate_centre_s is not None:
+            # Where the operator dragged it, the plate as it is.
+            self.plate_route = route
+            return self._place_where_dragged()
         defect = self._defect_span()
         system = system_for_asset(asset)
         minimum = max(int(system.min_holes_per_side), 1)
@@ -1407,6 +1548,10 @@ class Session(QObject):
             if not quiet:
                 self.message.emit("This plate could not be placed along this jaw.")
             return False
+        self._adopt_placement(route, placement, notes, active)
+        return True
+
+    def _adopt_placement(self, route, placement, notes, active) -> None:
         self.plate_route = route
         self.plate_placement = placement
         self.plate_course_notes = notes
@@ -1415,6 +1560,84 @@ class Session(QObject):
         self.plate_points = [np.asarray(p, dtype=float) for p in placement.points]
         self.plate_normals = [np.asarray(n, dtype=float) for n in placement.outward]
         self.update_plate_plan()
+
+    def _plate_route_now(self):
+        """The route along this jaw for the chosen plate, or None."""
+        surface = self._route_surface()
+        asset = self.plate_asset
+        if asset is None or self.frames is None or surface is None or not surface.GetNumberOfPoints():
+            return None
+        vertices = vtk_to_numpy(surface.GetPoints().GetData()).astype(float)
+        return jaw_route(vertices, self.frames, asset.width_mm, self._in_plane_turn_limit(asset))
+
+    # -- dragging the plate along the jaw ------------------------------------
+
+    #: While the plate is dragged it is fitted to the bone again at most this often, ms.
+    DRAG_REFIT_MS = 120
+
+    @property
+    def dragging_plate(self) -> bool:
+        return self._dragging_plate
+
+    @property
+    def can_drag_plate(self) -> bool:
+        """Whether the plate can be taken hold of and dragged: one the plan placed. A path
+        drawn by hand is the operator's own, and stays as drawn."""
+        return bool(
+            self.plate_auto and self.plate_points and self.plate_route is not None
+            and self.active_plate_asset is not None
+        )
+
+    def begin_plate_drag(self) -> bool:
+        """The operator has taken hold of the plate to drag it along the jaw. False if
+        there is no plate the plan placed to drag."""
+        if self._dragging_plate:
+            return True
+        if not self.can_drag_plate:
+            return False
+        self._push_undo()
+        if self.plate_placement is not None:
+            # It keeps the way round it lies.
+            self._plate_reversed = bool(self.plate_placement.reversed)
+        self._dragging_plate = True
+        return True
+
+    def drag_plate_to(self, world_point=None, ray=None) -> bool:
+        """Centre the plate along the jaw where the operator points: ``world_point`` on the
+        jaw under the cursor, or the line of sight ``ray`` = ``(eye, direction)`` when the
+        cursor is off it. The plate is fitted to the bone there as it goes."""
+        if not self._dragging_plate or self.plate_route is None:
+            return False
+        s = route_position(self.plate_route, world_point, ray)
+        if s is None or (self.plate_centre_s is not None and abs(s - self.plate_centre_s) < 0.5):
+            return False
+        self.plate_centre_s = s
+        if not self._drag_timer.isActive():
+            self._drag_timer.start(self.DRAG_REFIT_MS)
+        return True
+
+    def end_plate_drag(self) -> None:
+        """The operator has let go of the plate: it is fitted where it was left."""
+        if not self._dragging_plate:
+            return
+        self._dragging_plate = False
+        self._drag_timer.stop()
+        self._place_where_dragged()
+
+    def _place_where_dragged(self) -> bool:
+        route, asset, active = self.plate_route, self.plate_asset, self.active_plate_asset
+        if route is None or asset is None or active is None or self.plate_centre_s is None:
+            return False
+        centres, axes = active.hole_centres_mm, active.hole_axes
+        minimum = max(int(system_for_asset(asset).min_holes_per_side), 1)
+        placement = place_chain(
+            route, np.linalg.norm(np.diff(centres, axis=0), axis=1), plate_turns(centres, axes),
+            self._defect_span(), minimum, centre_at=self.plate_centre_s, reverse=self._plate_reversed,
+        )
+        if placement is None:
+            return False
+        self._plate_reversed = bool(placement.reversed)
+        self._adopt_placement(route, placement, [self.DRAGGED_NOTE], active)
         return True
 
     @staticmethod
@@ -1857,6 +2080,8 @@ class Session(QObject):
             play_mm=self.guide_pin_play_mm,
             hole_length_mm=hole_length_mm(self.plate_asset),
             head=self.guide_head,
+            resin=self.guide_resin(),
+            sterilisation=self.guide_sterilisation,
         )
 
     # -- rehearsing the bends on the keys ----------------------------------
@@ -2035,6 +2260,11 @@ class Session(QObject):
                 plate_normals=copy.deepcopy(self.plate_normals),
                 cut_applied=self.cut_applied,
                 plate_auto=self.plate_auto,
+                plate_centre_s=self.plate_centre_s,
+                plate_reversed=self._plate_reversed,
+                plate_placement=self.plate_placement,
+                plate_route=self.plate_route,
+                plate_course_notes=tuple(self.plate_course_notes),
             )
         )
         del self._undo[:-40]
@@ -2056,7 +2286,13 @@ class Session(QObject):
         self.plate_points = state.plate_points
         self.plate_normals = state.plate_normals
         self.plate_auto = state.plate_auto
-        # The route along the jaw is the newer placement's: the restored holes stand.
+        self.plate_centre_s = state.plate_centre_s
+        self._plate_reversed = state.plate_reversed
+        # Where the plan put it and what it said, as they were, so the panel and the next
+        # drag go from the plate as it is again; the restored holes stand as they were.
+        self.plate_placement = state.plate_placement
+        self.plate_route = state.plate_route
+        self.plate_course_notes = list(state.plate_course_notes)
         self._auto_course = None
         if not state.cut_applied:
             self.fragment_surface = None

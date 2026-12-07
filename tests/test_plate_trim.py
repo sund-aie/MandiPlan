@@ -7,8 +7,9 @@ from mandiplan.render.plate_trim import trim_stock
 
 
 @pytest.mark.parametrize("stock", [
-    "generic-recon-2.4-lp-8h",
-    next(a.id for a in load_assets() if a.hole_count == 25 and a.brand == "Generic"),
+    "levelone-reconstruction-plate-2-7-3-straight-n-0-8h",
+    "medartis-modus2-1-5-anatomical-lcl-6-19-6-31h",
+    "synthes-angled-square-left-24h",
     next(a.id for a in load_assets() if a.brand == "KLS Martin LevelOne" and a.hole_count >= 18),
 ])
 def test_cut_stock_retains_full_proximal_holes_and_is_closed(stock):
@@ -28,7 +29,7 @@ def test_cut_stock_retains_full_proximal_holes_and_is_closed(stock):
 
 
 def test_stock_can_be_cut_at_either_end_or_both():
-    original = asset_by_id("generic-recon-2.4-lp-12h")
+    original = asset_by_id("levelone-reconstruction-plate-2-7-3-straight-n-0-12h")
     for first, count in ((3, 9), (2, 6)):
         active, mesh = trim_stock(original, count, first)
         assert np.array_equal(active.hole_centres_mm, original.hole_centres_mm[first : first + count])
@@ -43,7 +44,10 @@ def test_stock_can_be_cut_at_either_end_or_both():
             assert np.linalg.norm(mesh.points - gone, axis=1).min() > 0.5 * original.hole_pitch_mm - 0.5
     cut_one_end = trim_stock(original, 6, 0)[0]
     cut_both = trim_stock(original, 6, 2)[0]
-    assert cut_both.length_mm < cut_one_end.length_mm + 1e-6
+    # A cut end is half a pitch past its hole; the maker's end is the lobe's radius.
+    assert cut_both.length_mm == pytest.approx(
+        cut_one_end.length_mm + 0.5 * (original.hole_pitch_mm - original.width_mm), abs=1e-6
+    )
     with pytest.raises(ValueError):
         trim_stock(original, 11, 3)
 

@@ -63,8 +63,12 @@ def test_print_dialog_exports_selected_model_and_dimensions(qt_app, tmp_path, mo
         for dim, value in zip(dialog.dims, (88.,90.,110.)):
             assert dim.isEnabled()
             dim.setValue(value)
-        dialog.side.setCurrentIndex(dialog.side.findData('left'))
-        dialog.supports.setChecked(False)
+        # Nothing is planned on this jaw: the front is kept whole unless told otherwise.
+        assert dialog.keep.currentData() == 'front'
+        dialog.keep.setCurrentIndex(dialog.keep.findData('left'))
+        dialog.split.setCurrentIndex(dialog.split.findData('parts'))
+        dialog.fill.setCurrentIndex(dialog.fill.findData('hollow'))
+        assert not hasattr(dialog, 'supports'), "the printer's own software makes the supports"
         dialog.clearance.setValue(.45)
         return 1
     def capture(folder, surface, dims, **options):
@@ -78,8 +82,10 @@ def test_print_dialog_exports_selected_model_and_dimensions(qt_app, tmp_path, mo
     try:
         window.export_print_kit()
         assert seen['export'] == 'print kit' and not seen['busy']
-        assert seen['working_side'] == 'left' and not seen['supports']
+        assert seen['keep_whole'] == 'left' and seen['midline_x'] is None
+        assert seen['split_for'] == 'parts' and seen['fill'] == 'hollow' and 'supports' not in seen
         assert seen['clearance_mm'] == .45
+        assert sess.printer_build_mm == (88., 90., 110.)
         np.testing.assert_allclose(seen['cut_points'], [[4.,1.,2.]])
     finally:
         window.close()

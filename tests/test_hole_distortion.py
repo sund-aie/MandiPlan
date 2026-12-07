@@ -180,7 +180,7 @@ def test_twisting_forceps_skew_the_holes():
 def test_the_mesh_actually_changes_shape():
     from mandiplan.plate_assets import asset_by_id, load_asset_mesh
 
-    asset = asset_by_id("generic-recon-2.4-lp-12h")
+    asset = asset_by_id("levelone-reconstruction-plate-2-7-3-straight-n-0-12h")
     mesh = load_asset_mesh(asset)
     holes = np.linalg.norm(asset.hole_centres_mm - asset.hole_centres_mm[0], axis=1)
     report = predict_distortion(
@@ -219,7 +219,7 @@ def test_the_mesh_actually_changes_shape():
 def test_a_round_prediction_leaves_the_mesh_alone():
     from mandiplan.plate_assets import asset_by_id, load_asset_mesh
 
-    asset = asset_by_id("generic-recon-2.4-lp-12h")
+    asset = asset_by_id("levelone-reconstruction-plate-2-7-3-straight-n-0-12h")
     mesh = load_asset_mesh(asset)
     holes = np.linalg.norm(asset.hole_centres_mm - asset.hole_centres_mm[0], axis=1)
     report = predict_distortion(
@@ -302,7 +302,10 @@ def test_the_bend_limit_comes_from_the_alloy_and_the_bridge():
     tool = importlib.util.module_from_spec(spec)
     sys.modules["make_plate_assets"] = tool  # dataclasses look their module up
     spec.loader.exec_module(tool)
-    limit = tool.working_bend_limit(tool.LP_24, 8.0, "cp-ti-grade-4")
+    lp_24 = tool.Section(2.4, 8.0, 8.0, tool.HoleSpec(2.5, 4.4), tool.NotchSpec(0.8, 1.6))
+    limit = tool.working_bend_limit(lp_24, 8.0, "cp-ti-grade-4")
     assert 22.0 <= limit <= 30.0
-    # A thicker plate of the same alloy takes less per bridge.
-    assert tool.working_bend_limit(tool.HEAVY_28, 9.0, "cp-ti-grade-4") < limit
+    # A thicker plate of the same alloy takes less per bridge: the KLS 2.7
+    # reconstruction plate, 3.0 mm thick.
+    recon = next(f.section for f in tool.FAMILIES if f.family.startswith("levelone-reconstruction-plate-2-7"))
+    assert tool.working_bend_limit(recon, recon.pitch_mm, "cp-ti-grade-4") < limit

@@ -8,19 +8,27 @@ from dataclasses import replace
 import numpy as np
 import pytest
 import vtk
+from vtkmodules.util.numpy_support import vtk_to_numpy
 
 from mandiplan.bending_steps import steps_from_guide
 from mandiplan.constants import ATTRIBUTION, DISCLAIMER
 from mandiplan.exporting import read_stl_attribution, write_bending_guide, write_steps_csv
+from mandiplan.geometry import bending_guide as guide_module
 from mandiplan.geometry.bending_guide import (
+    CHANNEL_FILLET_MM,
     DESIGN_FORCE_N,
     DIAMOND_RELIEF_MM,
     FIT_TEST_ANGLE_DEG,
-    KEY_STRESS_LIMIT_MPA,
+    KEY_SAFETY_FACTOR,
     LOBE_GAP_MM,
+    MAX_PRESSED_TWIST_DEG,
+    MISUSE_FORCE_N,
+    SEAT_RELIEF_MM,
     PIN_TEST_PLAYS_MM,
     TOP_CLEARANCE_MM,
+    KeyStrength,
     _rotation,
+    _rounded_max,
     die_height,
     fit_test_key,
     key_print_rotation,
@@ -30,6 +38,7 @@ from mandiplan.geometry.bending_guide import (
 )
 from mandiplan.plate_catalog import kit_by_id, load_kits
 from mandiplan.render.bending_guide_mesh import fit_test_ready_to_print, key_polydata, key_solids, keys_ready_to_print
+from mandiplan.resins import STERILISATIONS, custom_resin, default_resin, resin_by_id, resins
 
 PITCH = 8.0
 WIDTH, THICK = 8.0, 2.4
@@ -217,16 +226,146 @@ def test_the_key_sits_up_in_the_arch_and_the_lobes_never_touch_anything():
     a = 0.5 * head.lobe_spacing_mm
     assert body.x_reach < a - 0.5 * head.lobe_radius_mm
     xs = np.linspace(-body.x_reach, body.x_reach, 41)
-    np.testing.assert_allclose(body.top(xs), key.lobes_z + die_height(head, xs) - TOP_CLEARANCE_MM)
+    np.testing.assert_allclose(
+        body.top(xs), key.lobes_z + die_height(head, xs) - TOP_CLEARANCE_MM - body.top_relief(xs)
+    )
+    # The head bears on two seats, one either side of the fold: the top is let down
+    # between them, where a crack would start, and falls away past them.
+    start, end = body.seat
+    assert 0.0 < start < end <= body.x_reach
+    assert body.top_relief(0.5 * (start + end)) == pytest.approx(0.0, abs=1e-9)
+    assert 0.0 < body.top_relief(0.0) <= SEAT_RELIEF_MM + 1e-9
+    assert body.top_relief(end + 1.0) > 0.0
     assert guide.check(key).plate_clear_of_head_mm >= LOBE_GAP_MM - 0.05
     assert key.loading_depth_mm < head.opening_mm
 
 
-def test_a_key_is_strong_enough_for_a_hard_squeeze():
+def test_each_press_key_is_solved_for_the_stress_of_a_hard_squeeze():
     guide = _guide(n=8, bends={1: curl(8.0), 3: curl(18.0), 5: curl(26.0)})
+    assert DESIGN_FORCE_N >= 2000.0 and MISUSE_FORCE_N > DESIGN_FORCE_N
+    resin = guide.resin
+    assert resin.id == default_resin().id and guide.sterilisation == "steam_134"
     for key in guide.keys:
-        assert 5.0 < guide.check(key).stress_mpa <= KEY_STRESS_LIMIT_MPA, key.name
-    assert DESIGN_FORCE_N >= 2000.0
+        found = guide.strength(key)
+        # A key some millimetres thick, three kilonewtons on its post: tens of MPa.
+        assert 3.0 < found.seated_mpa < 40.0, key.name
+        assert 3.0 < found.edge_mpa < 60.0, key.name
+        assert found.edge in ("inner", "outer")
+        assert found.strength_mpa == pytest.approx(resin.strength_mpa("steam_134"))
+        # Across the fold, between the pins, where a crack parts the key in two.
+        assert abs(found.where[0]) < min(abs(key.hole_a[0]), abs(key.hole_b[0])), key.name
+        # Not even a key bearing on one edge of its seats cracks at the squeeze itself.
+        assert found.breaks_at_n > DESIGN_FORCE_N, key.name
+        assert found.margin == pytest.approx(found.strength_mpa / found.seated_mpa)
+    assert guide.strengths() == [guide.strength(key) for key in guide.keys]
+
+
+def test_a_check_key_or_a_twist_gauge_is_not_pressed_so_is_not_solved():
+    guide = _guide(bends={1: turn(16.0), 3: twist(14.0)})
+    assert [key.name for key in guide.keys] == ["A2", "T4"]
+    assert guide.strengths() == [None, None] and not guide.strength_warnings()
+
+
+def _solved_as(seated, edge):
+    """Stand-in for the finite elements: every press key with these tensions, MPa."""
+
+    def solved(guide, key, step=None):
+        body = key.parts[0]
+        if key.check or getattr(body, "lever_floor", None) is not None:
+            return None
+        return KeyStrength(seated, edge, "inner", 2.0 * seated, 25.0, guide.strength_mpa(), np.zeros(3))
+
+    return solved
+
+
+def test_keys_the_resin_may_not_hold_are_named_with_what_would_hold_them(monkeypatch):
+    monkeypatch.setattr(guide_module, "key_strength", _solved_as(15.0, 25.0))
+    guide = _guide(bends={1: curl(14.0), 3: curl(20.0)})  # in DentaGUIDE, steamed at 134 C
+    names = [key.name for key in _press_keys(guide)]
+    assert len(names) == 2
+    # 37.5 MPa takes 2.5 times 15 MPa, not 3; the edge cracks at 3000 N x 37.5 / 25 = 4.5 kN.
+    [line] = guide.strength_warnings()
+    resin = guide.resin.name
+    assert line.startswith(f"2 of the 2 press keys may not take the hardest squeeze in {resin} (38 MPa after steam")
+    assert all(f"{name}, 2.5 times, cracking at about 4.5 kN" in line for name in names)
+    # 3 x 15 = 45 MPa would do: DentaGUIDE steamed at 121 C (48.7), and the medical resins over it.
+    assert f"Sterilised by steam, 121 °C instead, {resin} would hold them all." in line
+    holding = [r.name for r in resins() if r.medical and r.id != guide.resin.id and r.strength_mpa("steam_134") >= 45.0]
+    assert holding and f"These resins would hold them all: {', '.join(holding)}." in line
+    assert resin_by_id("loctite-med413").name not in line, "too weak"
+    assert resin_by_id("liqcreate-strong-x").name not in line, "not a medical resin"
+    assert line.endswith("Otherwise squeeze each key only until the plate lies flat on it, and no harder.")
+    assert not guide.check_warnings()
+
+
+def test_a_resin_strong_enough_for_every_key_is_not_warned_of(monkeypatch):
+    monkeypatch.setattr(guide_module, "key_strength", _solved_as(15.0, 25.0))
+    guide = _guide(bends={1: curl(14.0), 3: curl(20.0)}, resin=custom_resin(60.0))
+    assert all(guide.strength(key).ok for key in _press_keys(guide))
+    assert not guide.strength_warnings()
+    # Unsterilised, as for bench trials, the same resin is trusted with what it broke at.
+    bench = _guide(bends={1: curl(14.0)}, sterilisation="none")
+    assert bench.strength_mpa() == pytest.approx(default_resin().flexural_mpa)
+    with pytest.raises(ValueError):
+        _guide(bends={1: curl(14.0)}, sterilisation="boiled")
+
+
+def test_a_resin_is_trusted_with_its_strength_after_the_sterilisation_it_goes_through():
+    dentaguide = resin_by_id("asiga-dentaguide")
+    # Measured: the heat finished its cure, and it came out stronger.
+    assert dentaguide.strength_mpa("none") == pytest.approx(33.3)
+    assert dentaguide.strength_mpa("steam_121") == pytest.approx(48.7)
+    assert dentaguide.strength_mpa("steam_134") == pytest.approx(37.5)
+    assert "measured after steam, 134 °C" in dentaguide.strength_basis("steam_134")
+    # Never measured: taken down to what Loctite MED413 kept after steam.
+    keyguide = resin_by_id("keystone-keyguide")
+    assert keyguide.strength_mpa("steam_134") == pytest.approx(0.7 * keyguide.flexural_mpa)
+    assert keyguide.strength_mpa("low_temperature") == pytest.approx(0.7 * keyguide.flexural_mpa)
+    assert "which nobody has measured for it" in keyguide.strength_basis("steam_134")
+    with pytest.raises(ValueError):
+        dentaguide.strength_mpa("boiled")
+    # One's own tested bars are taken at their word, whatever the cycle.
+    assert custom_resin(64.0).strength_mpa("steam_134") == 64.0
+    with pytest.raises(ValueError):
+        custom_resin(0.5)
+    assert set(STERILISATIONS) == {"steam_134", "steam_121", "low_temperature", "none"}
+    for resin in resins():
+        assert resin.sources, f"{resin.id} has no source"
+        assert 10.0 < resin.flexural_mpa < 300.0 and resin.modulus_mpa > 500.0
+
+
+def test_the_lip_of_the_channel_along_the_fold_is_rounded():
+    # Where two faces meet at an edge, a fillet takes the edge off; away from it, the
+    # two faces are as they were.
+    a = np.array([-3.0, 2.0, -0.1, 0.0, -0.2])
+    b = np.array([-3.0, -3.0, -0.1, 0.0, -2.0])
+    r = CHANNEL_FILLET_MM
+    rounded = _rounded_max(a, b, r)
+    assert np.all(rounded >= np.maximum(a, b) - 1e-12)
+    np.testing.assert_allclose(rounded[[0, 1, 4]], np.maximum(a, b)[[0, 1, 4]])
+    assert rounded[3] == pytest.approx((np.sqrt(2.0) - 1.0) * r)
+
+
+def test_a_twist_a_press_cannot_give_gets_a_gauge_of_its_own_made_last():
+    assert not kit_by_id("synthes-329-142").can_twist
+    guide = _guide(bends={1: curl(12.0), 3: twist(MAX_PRESSED_TWIST_DEG + 6.0)})
+    assert [key.name for key in guide.keys] == ["B2", "T4"]
+    gauge = guide.keys[-1]
+    assert gauge.kind == "twist" and gauge.parts[0].gauge
+    assert gauge.angle_deg == pytest.approx(MAX_PRESSED_TWIST_DEG + 6.0, abs=0.5)
+    assert _closed(key_polydata(gauge))
+    # A twist small enough rides on the press of its own bridge.
+    small = _guide(bends={1: curl(12.0) @ twist(MAX_PRESSED_TWIST_DEG - 3.0)})
+    assert [key.name for key in small.keys] == ["B2"]
+
+
+def test_bends_past_what_the_plate_maker_allows_are_warned_of():
+    guide = _guide(n=8, bends={1: curl(34.0), 3: turn(24.0), 5: twist(23.0)})
+    text = " ".join(guide.warnings)
+    assert "Holes 2-3 curve 34 deg: DePuy Synthes calls a bend of more than 30 deg between two holes sharp" in text
+    assert "Holes 4-5 turn 24 deg in the plate's own plane: DePuy Synthes calls more than 20 deg" in text
+    assert "Holes 6-7 twist 23 deg: DePuy Synthes calls more than 20 deg of twist" in text
+    assert not any("DePuy Synthes calls" in w for w in _guide(bends={1: curl(14.0), 3: turn(16.0)}).warnings)
 
 
 def test_the_pins_stand_in_the_plates_own_holes_the_second_flattened():
@@ -386,7 +525,7 @@ def test_the_bench_steps_follow_the_keys_and_say_what_to_cut(tmp_path):
     assert "Cut off 3 holes" in path.read_text(encoding="utf-8")
 
 
-def test_the_keys_come_ready_to_print_on_rods_and_a_raft():
+def test_the_keys_lie_on_their_flat_sides_on_the_bed_with_no_supports():
     guide = _guide(n=12, bends={j: curl(10.0) for j in range(11)})
     beds = keys_ready_to_print(guide, BED)
     assert beds
@@ -394,21 +533,28 @@ def test_the_keys_come_ready_to_print_on_rods_and_a_raft():
     assert sorted(solids) == sorted(key.name for key in guide.keys)
     for mesh in beds:
         bounds = np.array(mesh.GetBounds()).reshape(3, 2)
-        assert bounds[2, 0] == pytest.approx(0.0, abs=1e-6), "the raft is on the bed"
+        assert bounds[2, 0] == pytest.approx(0.0, abs=1e-6), "on the build plate itself"
         assert np.all(bounds[:, 0] >= 0.0) and np.all(bounds[:, 1] <= np.array(BED))
-    solid = next(iter(solids.values()))
-    assert _closed(solid) and solid.GetBounds()[4] == pytest.approx(0.0, abs=1e-6)
+        assert _closed(mesh)
+    assert sum(_regions(mesh) for mesh in beds) == len(guide.keys), "the keys and nothing else"
+    for name, solid in solids.items():
+        assert _closed(solid) and solid.GetBounds()[4] == pytest.approx(0.0, abs=1e-6)
+        # Each lies on a face of its own, not on an edge or a corner.
+        assert _area_on_bed(solid) > 0.3 * _footprint(solid), name
 
 
-def test_rods_touch_a_key_only_on_its_flat_side():
-    from mandiplan.render import supports as rods
-    from mandiplan.render.bending_guide_mesh import _flat_faces_only, _lay_out
+def _area_on_bed(mesh):
+    """How much of a mesh lies flat on the build plate, mm2."""
+    points = vtk_to_numpy(mesh.GetPoints().GetData())
+    polys = vtk_to_numpy(mesh.GetPolys().GetData()).reshape(-1, 4)[:, 1:]
+    flat = np.all(points[polys][:, :, 2] < 1e-3, axis=1)
+    a, b, c = (points[polys[flat]][:, i] for i in range(3))
+    return 0.5 * float(np.linalg.norm(np.cross(b - a, c - a), axis=1).sum())
 
-    guide = _guide(bends={1: curl(14.0)})
-    plate = _lay_out([solid for _, solid in key_solids(guide)], BED)[0][0]
-    held = rods.support_structure(plate, keep_off=_flat_faces_only, spacing=6.0)
-    assert held.rods >= 3
-    assert np.abs(held.contacts[:, 2] - rods.lift_mm()).max() < 0.05, "all on the flat side, turned to the bed"
+
+def _footprint(mesh):
+    bounds = np.array(mesh.GetBounds()).reshape(3, 2)
+    return float((bounds[0, 1] - bounds[0, 0]) * (bounds[1, 1] - bounds[1, 0]))
 
 
 def test_keys_that_cannot_fit_the_printer_are_refused():
@@ -430,7 +576,9 @@ def test_the_fit_test_has_a_known_bend_its_gauge_and_three_fits_of_pin():
     assert np.all(bounds[:, 1] <= np.array(BED)) and bounds[2, 0] == pytest.approx(0.0, abs=1e-6)
 
 
-def test_the_export_writes_every_bed_the_fit_test_each_key_and_the_checks(tmp_path):
+def test_the_export_writes_every_bed_the_fit_test_each_key_and_the_checks(tmp_path, monkeypatch):
+    # Tensions as solved for these keys, about; the solving is tested above.
+    monkeypatch.setattr(guide_module, "key_strength", _solved_as(10.0, 15.0))
     guide = _guide(n=12, bends={**{j: curl(10.0) for j in range(11)}, 5: turn(18.0) @ curl(10.0)},
                    overbend=lambda a: 1.08 * a)
     stl, table = write_bending_guide(tmp_path / "guide.stl", guide, bed=BED, printer_name="Asiga MAX")
@@ -443,13 +591,29 @@ def test_the_export_writes_every_bed_the_fit_test_each_key_and_the_checks(tmp_pa
     assert text.splitlines()[0] == f"# {DISCLAIMER}"
     assert "guide-fit-test.stl" in text and "Asiga MAX" in text and "lies flat on the key" in text
     assert "checked: each B key's press was followed" in text
+    assert "with no supports" in text and "squeeze no harder than it takes to get there" in text
+    # 37.5 MPa after steam at 134 C: 3.75 times 10 MPa, the edge cracking at 3000 N x 37.5 / 15.
+    assert f"Resin: {default_resin().name}, steam, 134 °C: trusted with 38 MPa" in text
+    assert "Keys take 3.8 to 3.8 times their tension" in text and "crack at about 7.5 kN" in text
+    assert "colour should come off on the key's two raised seats" in text
     rows = list(csv.reader(line for line in text.splitlines() if not line.startswith("#")))
-    assert rows[0][:3] == ["order", "key", "type"]
+    header = rows[0]
+    assert header[:3] == ["order", "key", "type"]
     assert [row[1] for row in rows[1:]] == [key.name for key in guide.keys]
     assert {row[2] for row in rows[1:]} == {"check", "press"}
-    assert all(row[15] == "yes" for row in rows[1:])
+    assert all(row[header.index("checked")] == "yes" for row in rows[1:])
+    margin, cracks = header.index("strength margin (times)"), header.index("cracks at (kN)")
+    assert all((row[margin], row[cracks]) == ("3.8", "7.5") for row in rows[1:] if row[2] == "press")
+    assert all(row[margin] == "" for row in rows[1:] if row[2] == "check")
     # A key bends more than the shape needs, to spring back to it.
     assert all(float(row[7]) > float(row[6]) for row in rows[1:] if row[2] == "press")
+    # A key the resin may not hold is not passed, and the table says why.
+    monkeypatch.setattr(guide_module, "key_strength", _solved_as(15.0, 25.0))
+    weak = _guide(bends={1: curl(14.0)})
+    _, table = write_bending_guide(tmp_path / "weak.stl", weak, bed=BED)
+    text = table.read_text(encoding="utf-8")
+    assert "warning: 1 of the 1 press keys may not take the hardest squeeze" in text
+    assert "see warning" in text
 
 
 def test_each_plates_oval_holes_are_read_from_its_own_mesh():
@@ -457,7 +621,8 @@ def test_each_plates_oval_holes_are_read_from_its_own_mesh():
 
     gold = asset_by_id("synthes-angled-square-left-24h")
     assert 3.7 < hole_length_mm(gold) < 4.05
-    assert hole_length_mm(asset_by_id("generic-recon-2.4-lp-12h")) == pytest.approx(2.5, abs=0.02)
+    round_holes = asset_by_id("levelone-reconstruction-plate-2-7-3-straight-n-0-12h")
+    assert hole_length_mm(round_holes) == pytest.approx(round_holes.hole_diameter_mm, abs=0.02)
 
 
 def test_the_guide_for_every_catalogue_bender_builds_and_passes():
@@ -467,3 +632,27 @@ def test_the_guide_for_every_catalogue_bender_builds_and_passes():
         guide = _guide(kit=kit.id, bends={1: curl(12.0), 3: curl(-10.0)})
         assert guide.keys and all(_closed(key_polydata(key)) for key in guide.keys)
         assert all(guide.check(key).plate_clear_of_key_mm >= -0.02 for key in guide.keys), kit.id
+
+
+def test_the_keys_resin_and_its_sterilisation_are_chosen_on_the_export_panel(qt_app):
+    from mandiplan.ui.panels import ExportPanel
+    from mandiplan.ui.session import Session
+
+    session = Session()
+    assert session.guide_resin().id == default_resin().id and session.guide_sterilisation == "steam_134"
+    panel = ExportPanel(session)
+    assert "37.5 MPa, measured after steam, 134 °C" in panel.strength_note.text()
+    assert not panel.tested.isEnabled()
+    panel.sterilisation_box.setCurrentIndex(panel.sterilisation_box.findData("steam_121"))
+    assert session.guide_sterilisation == "steam_121" and "48.7 MPa" in panel.strength_note.text()
+    panel.resin_box.setCurrentIndex(panel.resin_box.findData("custom"))
+    assert session.guide_resin_id == "custom" and panel.tested.isEnabled()
+    panel.tested.setValue(70.0)
+    assert session.guide_resin().strength_mpa(session.guide_sterilisation) == 70.0
+    panel.resin_box.setCurrentIndex(panel.resin_box.findData("liqcreate-strong-x"))
+    assert "Not cleared for medical use" in panel.strength_note.text()
+    with pytest.raises(ValueError):
+        session.set_guide_choice("guide_sterilisation", "boiled")
+    with pytest.raises(KeyError):
+        session.set_guide_choice("guide_resin_id", "no-such-resin")
+    panel.deleteLater()

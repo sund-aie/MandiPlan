@@ -1,18 +1,24 @@
 """The plate asset catalogue: real meshes, their holes, and their provenance.
 
-Two kinds of asset live here and the difference is never hidden:
+What each asset is, and how far to trust it, is never hidden:
 
-**Generic** — the parametric reconstruction plates generated in this
-repository by ``tools/make_plate_assets.py``. Real solids with real
-through-holes and real thickness, sized from published dimensional classes,
-but not any manufacturer's implant. They are labelled "Generic parametric
-approximation" everywhere they appear.
+**Modelled** — a manufacturer's plate, built 1:1 in this repository by
+``tools/make_plate_assets.py`` from the drawings its maker publishes at a
+stated scale. Labelled "Modelled from the manufacturer's published drawings".
+
+**Measured** — the plate in hand, built from caliper readings and scaled
+photographs. Labelled "Measured from the plate in hand".
+
+Neither is the manufacturer's CAD, and each says so wherever it appears.
 
 **Exact** — a licensed manufacturer asset the operator has placed in
 ``mandiplan/data/plates/`` with metadata of their own. An asset is only
 described as exact when its own metadata says so *and* carries provenance
 saying where it came from; :func:`_validate` refuses the claim otherwise, so
 a copied-and-edited entry cannot quietly promote itself.
+
+**Generic** — a parametric plate of no one maker. The library no longer
+ships any, but a catalogue that still lists one shows it labelled so.
 
 Nothing here downloads anything.
 """
@@ -39,6 +45,14 @@ EXACT_LABEL = "Exact licensed asset"
 GENERIC_NOTICE = (
     "Generic parametric approximation - not manufacturer-specific and not for "
     "clinical device selection."
+)
+MODELLED_NOTICE = (
+    "Modelled from the manufacturer's published drawings, not from its CAD: "
+    "check the plate you hold against it before relying on it."
+)
+MEASURED_NOTICE = (
+    "Measured from the plate in hand, not from the manufacturer's CAD: check "
+    "the plate you hold against it before relying on it."
 )
 
 
@@ -109,12 +123,15 @@ class PlateAsset:
     code: str = ""
     audit: dict = field(default_factory=dict)
     root: Path = DATA_DIR
-    #: Whose plate this models ("Generic" for the parametric library), and
-    #: its shape within that range; the picker groups by these.
+    #: Whose plate this models, and its shape within that range; the picker
+    #: groups by these.
     brand: str = "Generic"
     shape: str = ""
     #: Colour of the plate's anodised or bare titanium, RGB 0-1.
     colour: tuple = (0.722, 0.733, 0.757)
+    #: The screws it takes, mm (0: not known), and how that is known.
+    screw_diameter_mm: float = 0.0
+    screw_basis: str = ""
 
     @property
     def status_label(self) -> str:
@@ -128,7 +145,18 @@ class PlateAsset:
 
     @property
     def is_generic(self) -> bool:
-        return not self.exact
+        return self.brand == "Generic" and not self.exact
+
+    @property
+    def notice(self) -> str:
+        """What to bear in mind about where this plate's shape came from."""
+        if self.exact:
+            return ""
+        if self.brand == "Generic":
+            return GENERIC_NOTICE
+        if "in hand" in self.brand:
+            return MEASURED_NOTICE
+        return MODELLED_NOTICE
 
     @property
     def mesh_path(self) -> Path:
@@ -160,10 +188,12 @@ class PlateAsset:
             f"Springback: overbend {alloy.overbend_deg(10.0, 30.0, self.thickness_mm):.1f}° "
             f"to hold 10° at a 30 mm radius",
         ]
+        if self.screw_diameter_mm:
+            lines.append(f"Screws {self.screw_diameter_mm:.1f} mm. {self.screw_basis}".rstrip())
         if not self.load_bearing:
             lines.append(
-                "NOT load-bearing — trauma and adaptation only; this profile "
-                "will not carry a mandible across a continuity defect."
+                "NOT load-bearing — it shares the load with the bone or graft "
+                "under it, and will not carry a mandible across a gap on its own."
             )
         if self.dimensional_class:
             lines.append(f"Class: {self.dimensional_class}")
@@ -173,8 +203,8 @@ class PlateAsset:
             lines.append(f"Preformed angle {self.preform_angle_deg:.0f}°")
         elif self.preform_radius_mm:
             lines.append(f"Preformed radius {self.preform_radius_mm:.0f} mm")
-        if self.is_generic:
-            lines.append(GENERIC_NOTICE)
+        if self.notice:
+            lines.append(self.notice)
         lines.append(f"Source: {self.provenance}")
         lines.append(f"Licence: {self.licence}")
         return lines
@@ -186,6 +216,7 @@ class PlateAsset:
             "plate_asset_name": self.name,
             "plate_asset_status": self.status_label,
             "plate_asset_exact": str(self.exact).lower(),
+            "plate_asset_notice": self.notice,
             "plate_asset_source": self.provenance,
             "plate_asset_licence": self.licence,
             "plate_asset_units": "mm",
@@ -285,6 +316,8 @@ def _asset_from_entry(entry: dict, root: Path) -> PlateAsset:
         flat_hole_x_mm=tuple(float(x) for x in entry.get("flat_hole_x_mm", ())),
         code=entry.get("code", ""),
         audit=entry.get("audit", {}),
+        screw_diameter_mm=float(entry.get("screw_diameter_mm") or 0.0),
+        screw_basis=entry.get("screw_basis", ""),
         root=root,
     )
 
@@ -344,6 +377,30 @@ def families_of(brand: str, root: Path | None = None) -> list[tuple[str, str]]:
         if asset.brand == brand:
             seen.setdefault(asset.family, asset.shape)
     return list(seen.items())
+
+
+def _is_straight(asset: PlateAsset, tolerance_mm: float = 0.5) -> bool:
+    """Whether a plate's holes run in one straight line, their axes parallel."""
+    centres = np.asarray(asset.hole_centres_mm, dtype=float)
+    axes = np.asarray(asset.hole_axes, dtype=float)
+    if len(centres) < 2:
+        return True
+    rel = centres - centres.mean(axis=0)
+    direction = np.linalg.svd(rel, full_matrices=False)[2][0]
+    off = rel - np.outer(rel @ direction, direction)
+    return bool(np.linalg.norm(off, axis=1).max() <= tolerance_mm and np.all(axes @ axes[0] > 0.999))
+
+
+def default_asset(root: Path | None = None) -> PlateAsset | None:
+    """The plate a new plan starts with: the shortest of the first straight,
+    load-bearing family, so that nothing about a first plan leans to one side
+    of the jaw; failing that, the first plate in the library."""
+    assets = load_assets(root)
+    straight = [a for a in assets if a.load_bearing and _is_straight(a)]
+    if straight:
+        first = straight[0].family
+        return min((a for a in straight if a.family == first), key=lambda a: a.hole_count)
+    return assets[0] if assets else None
 
 
 def assets_in_family(family: str, root: Path | None = None) -> list[PlateAsset]:

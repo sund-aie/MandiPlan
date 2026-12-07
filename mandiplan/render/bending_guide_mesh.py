@@ -20,7 +20,6 @@ from ..geometry.bending_guide import (
     pin_tab_parts,
     tool_parts,
 )
-from . import supports as rods
 
 #: Contouring grid, for printing and for looking at, mm.
 GRID_MM = 0.2
@@ -33,9 +32,6 @@ MAX_SLIVER_SHARE = 0.02
 #: Space between keys on the bed, mm.
 LAYOUT_GAP_MM = 3.0
 BED_MARGIN_MM = 2.0
-#: Rods touch a key only on a face turned this nearly straight down: that is its flat
-#: side, not a face or a pin the plate has to fit.
-ROD_FACE_COS = 0.95
 
 
 def parts_polydata(parts, step: float) -> vtk.vtkPolyData:
@@ -193,9 +189,8 @@ def _moved(mesh: vtk.vtkPolyData, rotation: np.ndarray, shift) -> vtk.vtkPolyDat
 
 
 def _lay_out(pieces, bed) -> list[list[vtk.vtkPolyData]]:
-    """Solids in print pose, laid in rows on as many beds as they need, each standing
-    at the height its supports want. Returns the beds' solids."""
-    lift = rods.lift_mm()
+    """Solids in print pose, laid in rows on the build plate of as many beds as they
+    need. Returns the beds' solids."""
     room_x = float(bed[0]) - 2.0 * BED_MARGIN_MM
     room_y = float(bed[1]) - 2.0 * BED_MARGIN_MM
     plates: list[list[vtk.vtkPolyData]] = [[]]
@@ -203,43 +198,34 @@ def _lay_out(pieces, bed) -> list[list[vtk.vtkPolyData]]:
     for piece in pieces:
         bounds = np.array(piece.GetBounds()).reshape(3, 2)
         size = bounds[:, 1] - bounds[:, 0]
-        if size[0] > room_x or size[1] > room_y or size[2] + lift > float(bed[2]):
+        if size[0] > room_x or size[1] > room_y or size[2] > float(bed[2]):
             raise ValueError("A piece of this guide does not fit this printer. Choose a larger printer.")
         if x + size[0] > room_x + 1e-6:
             x, y, row = 0.0, y + row + LAYOUT_GAP_MM, 0.0
         if y + size[1] > room_y + 1e-6:
             plates.append([])
             x, y, row = 0.0, 0.0, 0.0
-        shift = np.array([BED_MARGIN_MM + x, BED_MARGIN_MM + y, lift]) - bounds[:, 0]
+        shift = np.array([BED_MARGIN_MM + x, BED_MARGIN_MM + y, 0.0]) - bounds[:, 0]
         plates[-1].append(_moved(piece, np.eye(3), shift))
         x += size[0] + LAYOUT_GAP_MM
         row = max(row, size[1])
     return plates
 
 
-def _flat_faces_only(points: np.ndarray, normals: np.ndarray) -> np.ndarray:
-    """Which contacts a rod must not make: all but the flat side turned to the bed (a
-    press key's side, a check key's tray). The underside of a pin or of the head-side
-    curve is turned to the bed too, but stands higher."""
-    return (normals[:, 2] > -ROD_FACE_COS) | (points[:, 2] > rods.lift_mm() + 0.05)
-
-
-def _ready_to_print(solids, bed) -> vtk.vtkPolyData:
-    """One bed's solids with their rods and raft."""
+def _one_bed(solids) -> vtk.vtkPolyData:
+    """One bed's solids as one mesh, each still its own closed shell."""
     append = vtk.vtkAppendPolyData()
     for solid in solids:
         append.AddInputData(solid)
     append.Update()
-    model = vtk.vtkPolyData()
-    model.DeepCopy(append.GetOutput())
-    limits = (np.full(2, 0.1), np.asarray(bed[:2], dtype=float) - 0.1)
-    held = rods.support_structure(model, keep_off=_flat_faces_only, limits=limits, spacing=6.0)
-    return rods.merged(model, held)
+    out = vtk.vtkPolyData()
+    out.DeepCopy(append.GetOutput())
+    return out
 
 
 def key_solids(guide: BendingGuide) -> list[tuple[str, vtk.vtkPolyData]]:
-    """Each key, closed and in its print pose, standing on the bed's plane: its name,
-    and its solid, for a slicer's own supports."""
+    """Each key, closed and in its print pose, lying on the build plate: its name, and
+    its solid."""
     out = []
     for key in guide.keys:
         solid = _moved(key_polydata(key), key_print_rotation(key), np.zeros(3))
@@ -249,12 +235,12 @@ def key_solids(guide: BendingGuide) -> list[tuple[str, vtk.vtkPolyData]]:
 
 
 def keys_ready_to_print(guide: BendingGuide, bed) -> list[vtk.vtkPolyData]:
-    """Every key of the guide on the bed, with rods and a raft: one mesh per bed."""
+    """Every key of the guide laid out on the build plate: one mesh per bed."""
     return keys_on_beds([solid for _, solid in key_solids(guide)], bed)
 
 
 def keys_on_beds(solids, bed) -> list[vtk.vtkPolyData]:
-    return [_ready_to_print(plate, bed) for plate in _lay_out(solids, bed)]
+    return [_one_bed(plate) for plate in _lay_out(solids, bed)]
 
 
 def fit_test_ready_to_print(guide: BendingGuide, bed) -> vtk.vtkPolyData:
@@ -267,4 +253,4 @@ def fit_test_ready_to_print(guide: BendingGuide, bed) -> vtk.vtkPolyData:
     plates = _lay_out([key, gauge, tab], bed)
     if len(plates) > 1:
         raise ValueError("The fit test does not fit this printer on one bed. Choose a larger printer.")
-    return _ready_to_print(plates[0], bed)
+    return _one_bed(plates[0])
