@@ -542,6 +542,14 @@ class Session(QObject):
         if self._auto_arch_scan != scan:
             self._auto_arch_scan = scan
             self._auto_arch = find_arch(self.volume, self.threshold)
+            if self._auto_arch is None:
+                # In a medical CT the seed can sit above the body's cancellous bone,
+                # and in each slice the jaw's U falls apart. Where the arch lies is
+                # looked for once more at the lower seed meant for thin bone; the bone
+                # is still separated at the threshold set.
+                lower = estimate_bone_threshold(self.volume, thin_bone=True)
+                if lower < self.threshold:
+                    self._auto_arch = find_arch(self.volume, lower)
         if self._auto_arch is not None and (scan, "auto") not in self._separation_failed:
             if self._separate(frames_for(self._auto_arch), "auto"):
                 return

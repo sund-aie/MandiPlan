@@ -557,3 +557,20 @@ squeeze. A twist too big for a press key is made on its own gauge after the pres
 press key at that bridge no longer says it twists: it says the bridge also twists, and that
 the gauge does it later. Every mark on the plate keeps 0.3 mm clear of the screw seats either
 side, so the drawing and the model show it between the seats, as on the plate in hand.
+
+## One window for every picture
+
+The guide's pictures were each drawn in a new off-screen VTK window that was finalised and
+dropped. On macOS that crashed the app a moment later: Cocoa releases the window's view from
+the event loop, and the view calls back into the VTK window already freed. Every picture is
+now drawn in one off-screen window, made at the first picture and kept, with each picture's
+renderer taken out of it when done. A test draws pictures under a running event loop in a
+fresh process and checks that the app runs on.
+
+## The arch is looked for lower in a medical CT
+
+In a medical CT the starting threshold can sit above the cancellous bone of the jaw's body,
+and in each slice the U of the jaw falls apart, so the arch was not found and the mandible
+was not separated by itself. When that happens the arch is looked for once more at the lower
+threshold meant for thin bone. Only where the arch lies is taken from it: the bone is still
+separated at the threshold the user set.

@@ -37,6 +37,22 @@ def _actor(mesh, colour, opacity=1.0, specular=0.2):
     return actor
 
 
+#: The one off-screen window every picture is drawn in, made at the first picture and kept
+#: for the life of the app. A window made and dropped per picture crashed the app on macOS:
+#: Cocoa releases the window's view later, from the event loop, and the view calls back
+#: into the VTK window that was already freed.
+_WINDOW = None
+
+
+def _window(size) -> vtk.vtkRenderWindow:
+    global _WINDOW
+    if _WINDOW is None:
+        _WINDOW = vtk.vtkRenderWindow()
+        _WINDOW.SetOffScreenRendering(1)
+    _WINDOW.SetSize(int(size[0]), int(size[1]))
+    return _WINDOW
+
+
 def _bounds(meshes) -> np.ndarray:
     found = [np.array(m.GetBounds()).reshape(3, 2) for m in meshes if m is not None and m.GetNumberOfPoints()]
     if not found:
@@ -58,9 +74,7 @@ def render_scene(parts, view: str, size=PICTURE_PX, focus=None) -> np.ndarray | 
     renderer.UseFXAAOn()
     for mesh, colour, opacity in parts:
         renderer.AddActor(_actor(mesh, colour, opacity))
-    window = vtk.vtkRenderWindow()
-    window.SetOffScreenRendering(1)
-    window.SetSize(int(size[0]), int(size[1]))
+    window = _window(size)
     window.AddRenderer(renderer)
     box = _bounds(focus if focus else [m for m, _, _ in parts])
     centre = box.mean(axis=1)
@@ -89,7 +103,7 @@ def render_scene(parts, view: str, size=PICTURE_PX, focus=None) -> np.ndarray | 
         width, height, _ = image.GetDimensions()
         pixels = vtk_to_numpy(image.GetPointData().GetScalars()).reshape(height, width, -1)[::-1, :, :3]
     finally:
-        window.Finalize()
+        window.RemoveRenderer(renderer)
     pixels = np.ascontiguousarray(pixels, dtype=np.uint8)
     # A blank picture means the drawing failed: none is better than an empty box.
     return pixels if int(pixels.max()) - int(pixels.min()) > 8 else None

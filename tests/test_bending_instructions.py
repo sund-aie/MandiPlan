@@ -3,6 +3,12 @@ words, and the plate drawn at its real size."""
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
+import textwrap
+from pathlib import Path
+
 import numpy as np
 import pytest
 import vtk
@@ -300,3 +306,35 @@ def test_each_key_step_gets_its_picture_off_screen(tmp_path, cut, qt_app):
     path = write_bending_instructions(tmp_path / "pictured.pdf", guide, asset, stock, first=3, scene=scene)
     plain = write_bending_instructions(tmp_path / "plain.pdf", guide, asset, stock, first=3)
     assert path.stat().st_size > plain.stat().st_size + 20_000
+
+
+def test_the_app_runs_on_after_the_pictures_are_drawn():
+    """Pictures drawn, then Qt's event loop run as the app runs it. A window made and
+    dropped for each picture crashed the app on macOS: the loop released the window's
+    view after VTK had freed the window it calls back into."""
+    script = textwrap.dedent(
+        """
+        import vtk
+        from PyQt6.QtCore import QTimer
+        from PyQt6.QtWidgets import QApplication
+        from mandiplan.render.instruction_pictures import render_scene
+
+        app = QApplication([])
+        sphere = vtk.vtkSphereSource()
+        sphere.Update()
+
+        def draw():
+            for size in ((320, 240), (200, 200), (320, 240)):
+                assert render_scene([(sphere.GetOutput(), (0.4, 0.6, 0.8), 1.0)], "plate", size).shape == (size[1], size[0], 3)
+
+        QTimer.singleShot(100, draw)
+        QTimer.singleShot(1200, app.quit)
+        app.exec()
+        print("ran on")
+        """
+    )
+    repo = Path(__file__).resolve().parents[1]
+    run = subprocess.run([sys.executable, "-c", script], cwd=repo, capture_output=True, text=True, timeout=120,
+                         env={**os.environ, "PYTHONPATH": str(repo)})
+    assert run.returncode == 0, run.stderr[-3000:]
+    assert "ran on" in run.stdout

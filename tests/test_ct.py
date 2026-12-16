@@ -316,6 +316,11 @@ def test_the_whole_ct_is_shown_from_the_start(qt_app, dentate):
     window = MainWindow()
     window.show()
     window.start()
+    # Each surface as it is drawn: the mandible is separated by itself a moment
+    # after opening, and on a slow machine that moment can pass while the scan
+    # is still loading.
+    drawn = []
+    window.session.surface_changed.connect(lambda: drawn.append(window.session.surface.GetBounds()))
     try:
         window.load_folder(str(folder))
         qt_app.processEvents()
@@ -325,7 +330,7 @@ def test_the_whole_ct_is_shown_from_the_start(qt_app, dentate):
             assert window.slice_sliders[name].maximum() == volume.size_xyz[axis] - 1
         assert window.slice_views["axial"]._image.shape == volume.array.shape[1:]
         # The first 3-D view is all the scan's bone, not a box of it.
-        bounds = session.surface.GetBounds()
+        bounds = drawn[0]
         assert bounds[4] < session.volume.bounds_mm[0][2] - 10.0  # the spine, below the jaws
         session.ensure_mandible()
         qt_app.processEvents()
@@ -525,3 +530,33 @@ def test_a_sideways_lean_of_the_bite_is_held_to_the_lower_border():
     plane = _level_plane(points, leaning, np.ones(60), roll=0.08)
     assert float(plane(50.0, -10.0)) - float(plane(-50.0, -10.0)) == pytest.approx(10.0, abs=0.5)
 
+
+
+def test_the_arch_is_looked_for_lower_when_the_threshold_breaks_the_jaw_up(qt_app, dentate, monkeypatch):
+    """A public head CT seeded at 765 HU: its body's U fell apart in every slice at that
+    level, and the mandible was not found until the arch was drawn. The arch is looked
+    for again at the lower thin-bone seed, and the bone separated at the threshold set."""
+    from mandiplan.ui import session as session_module
+    from mandiplan.ui.session import Session
+
+    _, volume, _, folder = dentate
+    session = Session()
+    session.load_dicom_folder(str(folder))
+    seed = session.threshold
+    # The phantom has no soft tissue of its own to set a lower seed by: give it one.
+    lower = 0.75 * seed
+    monkeypatch.setattr(
+        session_module, "estimate_bone_threshold", lambda volume, thin_bone=False: lower if thin_bone else seed
+    )
+    real, asked = session_module.find_arch, []
+
+    def broken_up_at_the_seed(volume, threshold, *args, **kwargs):
+        asked.append(threshold)
+        return None if threshold >= seed else real(volume, threshold, *args, **kwargs)
+
+    monkeypatch.setattr(session_module, "find_arch", broken_up_at_the_seed)
+    session.ensure_mandible()
+    assert asked == [seed, pytest.approx(lower)]
+    assert session.mandible is not None and session.mandible.separated
+    assert session.mandible_source == "auto" and not session.mandible_problem
+    assert session.threshold == seed
