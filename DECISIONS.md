@@ -627,7 +627,7 @@ one thread: the slabs are small, and an app short of memory may be refused threa
 The tracer was first built on the phantom. It was then run on a public CT angiogram of both
 legs from The Cancer Imaging Archive (case TCGA-DD-A4NF, series "AP Runoff 1.0 B31f", CC BY 3.0).
 The series has 1338 slices at 0.79 × 0.79 × 1.0 mm, which the app works on at 1.58 mm. That run
-found three faults the phantom had not:
+found four faults the phantom had not:
 
 - **A leg rest was taken for the tibia.** Under the legs, from 95 mm above the ankle down,
   lay a rest as bright as bone at the threshold, 2281 to 2627 mm² in section. It was nearer
@@ -650,9 +650,17 @@ found three faults the phantom had not:
   peroneal's origin, so the origin was not found. Now a run already followed as far as an
   artery is taken for (40 mm) keeps its spot against a newer one heading for it. The origin
   is now found 70 mm below the head on the right and 66 mm on the left.
+- **A branch was joined on past where it starts.** Followed up the right leg, the anterior
+  tibial curves back into the popliteal artery it branches from, 39 mm below the fibula's
+  head, and its spot is lost in that artery's. The tracer joined it across 31 mm to a short
+  stretch of another vessel near the fibula's head. It then warned that the artery was not
+  seen for 32 mm there, narrowed or blocked. A run whose course runs into another artery
+  that goes on past it now ends there, and is not joined across a gap. On the right the
+  anterior tibial now ends 292 mm up, with no gap.
 
-Each fault has its own test: a phantom with a leg rest, a tibia whose section is long, and
-the two arteries' spots as the angiogram gave them.
+Each fault has its own test: a phantom with a leg rest, a tibia whose section is long, the
+two arteries' spots as the angiogram gave them, and a branch's course running into its
+artery.
 
 Two warnings remain on that scan, and the slices bear them out:
 

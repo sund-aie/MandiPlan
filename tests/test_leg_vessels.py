@@ -15,6 +15,7 @@ from mandiplan.geometry.leg_vessels import (
     SEARCH_MM,
     Perforator,
     _follow,
+    _join,
     _Spot,
     arteries_report,
     find_leg_arteries,
@@ -201,6 +202,26 @@ def test_a_branch_meeting_an_artery_does_not_take_it_over():
     assert [(s.x, s.y) for _, s in longest] == [artery[z] for z in levels]
     # The branch ends where it meets the artery, too short to be taken for one.
     assert all(run[-1][0] - run[0][0] < MIN_RUN_MM for run in runs if run is not longest)
+
+
+def test_a_branch_is_not_joined_on_past_where_it_leaves_its_artery():
+    # Followed up the leg, the anterior tibial curves back into the artery it
+    # leaves, as on a real angiogram, and its spot is lost in that one's. A
+    # short stretch of something else lies on along its course, 26 mm on: as
+    # close a gap as a blocked stretch's, but the artery has ended, not been lost.
+    def spot(x, y):
+        return _Spot(x=x, y=y, area_mm2=5.0, peak_hu=320.0, from_fibula_mm=10.0, from_tibia_mm=10.0)
+
+    levels = np.arange(0.0, 131.0, 2.0)
+    branch = {z: (12.0, 0.0) for z in levels if z <= 84.0}
+    branch.update({86.0: (10.0, 0.0), 88.0: (8.0, 0.0), 90.0: (6.0, 0.0)})
+    beyond = {z: (-20.0, 0.0) for z in levels if 116.0 <= z <= 124.0}
+    rows = [[spot(0.0, 0.0)] + [spot(*at[z]) for at in (branch, beyond) if z in at] for z in levels]
+    runs = _join(_follow(levels, rows))
+    (followed,) = [run for run in runs if run[0][1].x == 12.0]
+    assert followed[-1][0] == 90.0
+    trunk = max(runs, key=lambda run: run[-1][0] - run[0][0])
+    assert trunk[0][0] == 0.0 and trunk[-1][0] == 130.0 and all(s.x == 0.0 for _, s in trunk)
 
 
 def test_what_is_followed_below_what_contrast_makes_is_said_to_be_dim():

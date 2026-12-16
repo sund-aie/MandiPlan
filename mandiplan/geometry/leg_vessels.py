@@ -460,7 +460,7 @@ def _join(runs: list[list]) -> list[list]:
                 if b is a:
                     continue
                 gap = b[0][0] - a[-1][0]
-                if not 0.0 < gap <= JOIN_GAP_MM:
+                if not 0.0 < gap <= JOIN_GAP_MM or _meets(a, runs, b[0][0]):
                     continue
                 heading = _predict(a, b[0][0])
                 d = float(np.hypot(b[0][1].x - heading[0], b[0][1].y - heading[1]))
@@ -472,6 +472,27 @@ def _join(runs: list[list]) -> list[list]:
                 joined = True
                 break
     return runs
+
+
+def _meets(a: list, runs: list[list], until_z: float) -> bool:
+    """Whether run ``a``, carried on along its course up to height ``until_z``,
+    runs into another run that goes on past its end: a branch that ends where
+    it leaves its artery (the anterior tibial, followed up the leg, where it
+    leaves the popliteal) has not been lost there, and is not joined across
+    the gap."""
+    end_z = a[-1][0]
+    for c in runs:
+        if c is a or c[0][0] > end_z or c[-1][0] < end_z + GAP_MM:
+            continue
+        for z, spot in c:
+            if z <= end_z:
+                continue
+            if z > until_z:
+                break
+            heading = _predict(a, z)
+            if np.hypot(spot.x - heading[0], spot.y - heading[1]) <= MERGE_REACH_MM:
+                return True
+    return False
 
 
 def _s_of_z(fibula, z) -> np.ndarray:

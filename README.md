@@ -1119,12 +1119,13 @@ and in the trunk above the peroneal's origin. The tests check:
 - the pedicle measured;
 - perforators checked against the cuts.
 
-The tracer has also been run on one real CT angiogram of both legs, which found three faults
+The tracer has also been run on one real CT angiogram of both legs, which found four faults
 the phantom had not; see DECISIONS.md. Each now has its own test:
 
 - a leg rest larger than a tibia, which the fibula finder took for one;
 - an artery far from a long tibia's centre but near its surface;
-- a branch that took over the artery it met.
+- a branch that took over the artery it met;
+- a branch joined on, across a gap, past where it starts.
 
 **The jaw's own guide** is followed through its use on a phantom jaw, an elliptical bar
 26 mm high and 11 mm thick bent round a 40 mm arc, with a plate's holes along its outer
