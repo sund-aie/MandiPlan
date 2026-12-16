@@ -41,9 +41,19 @@ from ..geometry.fibula_plan import (
     vessels_in_jaw,
     with_guide,
 )
+from ..geometry.leg_vessels import (
+    DEFAULT_CONTRAST_HU,
+    PERFORATOR_SPREAD_MM,
+    Perforator,
+    arteries_report,
+    find_leg_arteries,
+    perforator_point,
+    perforator_report,
+)
 from ..instruments import DEFAULT_BLADE, blade_by_id, custom_blade, drill_for, lean_deg
 from ..render.fibula_guide_mesh import clearance_to_bone, guide_grid, guide_polydata
 from ..render.fibula_mesh import coloured, cut_faces, cut_piece, fibula_surface, moved
+from ..render.leg_vessels_mesh import arteries_polydata
 
 #: The settings the panel may change, and their kinds.
 SETTINGS = {
@@ -98,6 +108,15 @@ class FibulaGraft(QObject):
         self.series = None
         self.folder = ""
         self.threshold = DEFAULT_THRESHOLD_HU
+        #: Contrast is seen in the leg's arteries above this, HU.
+        self.contrast_hu = DEFAULT_CONTRAST_HU
+        #: The chosen leg's arteries, as its CT shows them (``LegArteries``).
+        self.arteries = None
+        self._arteries_mesh = None
+        #: The skin perforators the radiologist reports, leg by leg.
+        self.perforators: dict[str, list[Perforator]] = {}
+        #: The legs whose runoff the user says the radiologist has confirmed.
+        self.runoff_confirmed: set[str] = set()
         self.fibulae = []
         self.side = ""
         self.surface = None  # the chosen fibula alone, in the leg's space (vtkPolyData)
@@ -156,6 +175,9 @@ class FibulaGraft(QObject):
         self.series = series
         self.folder = folder
         self.side = ""
+        # What was entered for another scan's legs is not this one's.
+        self.perforators = {}
+        self.runoff_confirmed = set()
         self.find()
 
     def set_threshold(self, value: float) -> None:
@@ -169,6 +191,7 @@ class FibulaGraft(QObject):
         if self.side not in sides:
             self.side = self._default_side(sides)
         self._make_surface()
+        self._find_arteries()
         self.replan()
 
     def _default_side(self, sides: list[str]) -> str:
@@ -188,6 +211,7 @@ class FibulaGraft(QObject):
             return
         self.side = side
         self._make_surface()
+        self._find_arteries()
         self.replan()
 
     @property
@@ -206,6 +230,75 @@ class FibulaGraft(QObject):
         self.surface = fibula_surface(self.scan, fibula, self.threshold)
         points = self.surface.GetPoints()
         self._surface_points = vtk_to_numpy(points.GetData()).astype(float) if points is not None else None
+
+    # -- the leg's arteries --------------------------------------------------------
+
+    def _find_arteries(self) -> None:
+        fibula = self.fibula
+        self.arteries = (
+            find_leg_arteries(self.scan, fibula, self.threshold, self.contrast_hu)
+            if fibula is not None and self.scan is not None
+            else None
+        )
+        self._arteries_mesh = None
+
+    def set_contrast(self, value: float) -> None:
+        """Move the threshold contrast is seen above in the leg's arteries."""
+        self.contrast_hu = float(value)
+        self._find_arteries()
+        self.replan()
+
+    @property
+    def peroneal(self):
+        """The chosen leg's peroneal artery, if its CT shows it."""
+        return self.arteries.arteries.get("peroneal") if self.arteries is not None else None
+
+    @property
+    def side_perforators(self) -> list[Perforator]:
+        return self.perforators.get(self.side, [])
+
+    def add_perforator(self, below_head_mm: float, spread_mm: float = PERFORATOR_SPREAD_MM) -> None:
+        """A perforator of the chosen leg, ``below_head_mm`` below the tip of the
+        fibula's head as the radiologist reports it."""
+        if not self.side:
+            return
+        mine = self.perforators.setdefault(self.side, [])
+        mine.append(Perforator(float(below_head_mm), float(spread_mm)))
+        mine.sort(key=lambda p: p.below_head_mm)
+        self.changed.emit()
+
+    def remove_perforator(self, index: int) -> None:
+        mine = self.perforators.get(self.side, [])
+        if 0 <= index < len(mine):
+            del mine[index]
+            self.changed.emit()
+
+    def set_runoff_confirmed(self, confirmed: bool) -> None:
+        """The radiologist has confirmed the chosen leg's runoff, says the user."""
+        if not self.side:
+            return
+        (self.runoff_confirmed.add if confirmed else self.runoff_confirmed.discard)(self.side)
+        self.changed.emit()
+
+    def vessel_report(self) -> tuple[list[str], list[str]]:
+        """What the leg's CT shows of its arteries, and where the perforators are
+        against the plan's cuts: findings, and warnings."""
+        lines, warnings = arteries_report(self.arteries, self.plan)
+        more, worse = perforator_report(self.plan, self.fibula, self.side_perforators)
+        return lines + more, warnings + worse
+
+    def arteries_mesh(self):
+        """The chosen leg's arteries as tubes, in the leg's space; None if not seen."""
+        if self._arteries_mesh is None and self.arteries is not None:
+            self._arteries_mesh = arteries_polydata(self.arteries)
+        return self._arteries_mesh
+
+    def perforator_points(self) -> np.ndarray:
+        """Where the chosen leg's perforators leave the septum, (N, 3) in the leg's space."""
+        fibula = self.fibula
+        if fibula is None:
+            return np.zeros((0, 3))
+        return np.array([perforator_point(fibula, p) for p in self.side_perforators]).reshape(-1, 3)
 
     # -- the plan ----------------------------------------------------------------
 
@@ -328,7 +421,7 @@ class FibulaGraft(QObject):
         # fibula depends on which way the bends go.
         other = "anterior" if self.guide_face == "lateral" else "lateral"
         self.other_face = (other, self._plan_for(other, joints, deviation).harvest_length_mm)
-        self.vessels = vessels_in_jaw(self.plan, fibula, self.course)
+        self.vessels = vessels_in_jaw(self.plan, fibula, self.course, artery=self.peroneal)
         if self.surface is not None:
             self.pieces_in_leg = [cut_piece(self.surface, piece) for piece in self.plan.pieces]
             self.pieces_in_jaw = [

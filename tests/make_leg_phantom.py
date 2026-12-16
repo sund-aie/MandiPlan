@@ -9,7 +9,11 @@ Hounsfield units as a CT angiogram of the leg would give them:
   a rounded triangle in section, wider at the head and the malleolus;
 - a thicker tibia beside it, medial and a little anterior, running past both
   ends of the fibula as a tibia does, flared at the knee and the ankle;
-- the soft tissue of the leg round both, and air outside.
+- the soft tissue of the leg round both, and air outside;
+- with ``artery_hu`` set, the calf's three arteries filled with contrast, as a
+  CT angiogram shows them: the peroneal beside the back of the fibula, leaving
+  the trunk below the head; the posterior tibial behind the tibia, going on up
+  as the trunk; the anterior tibial in front of the membrane between the bones.
 
 The fibula lies lateral to the tibia: towards the patient's right (-x in LPS)
 for a right leg, left (+x) for a left one. ``side="both"`` puts both legs in
@@ -38,6 +42,8 @@ AIR_HU = -1000.0
 SOFT_HU = 40.0
 CORTEX_HU = 1400.0
 MARROW_HU = 250.0
+#: The arteries a CT angiogram of the calf shows, and the trunk two of them leave.
+ARTERIES = ("peroneal", "anterior tibial", "posterior tibial", "trunk")
 
 
 @dataclass(frozen=True)
@@ -63,6 +69,28 @@ class LegSpec:
     #: The leg leans this much sideways, its knee towards patient left (+x).
     tilt_deg: float = 0.0
     spacing: tuple[float, float, float] = (1.0, 1.0, 2.0)
+    #: The lumen of the calf's arteries, HU, as contrast fills them in a CT
+    #: angiogram. At 0 the scan is a plain CT: blood no brighter than muscle,
+    #: and no artery is drawn.
+    artery_hu: float = 0.0
+    #: The lumens' radii, mm: the peroneal, the anterior tibial, the posterior
+    #: tibial; and the trunk above the peroneal's origin.
+    peroneal_radius_mm: float = 1.4
+    anterior_tibial_radius_mm: float = 1.3
+    posterior_tibial_radius_mm: float = 1.5
+    trunk_radius_mm: float = 2.0
+    #: The peroneal artery leaves the trunk this far below the fibula's head,
+    #: mm, and ends this far above the fibula's distal tip.
+    peroneal_origin_mm: float = 60.0
+    peroneal_end_mm: float = 30.0
+    #: Where each tibial artery's contrast ends, mm up from the fibula's distal
+    #: tip: below 0 it runs on to the foot; higher, the artery is too thin to see
+    #: or absent below there, and the peroneal feeds that side of the foot.
+    anterior_tibial_ends_mm: float = -30.0
+    posterior_tibial_ends_mm: float = -30.0
+    #: A stretch of the peroneal artery with no contrast in it, (from, to) mm up
+    #: from the fibula's distal tip: a blockage.
+    peroneal_blocked_mm: tuple[float, float] | None = None
     ramp_mm: float = 1.0
     noise_hu: float = 0.0
     seed: int = 3
@@ -105,6 +133,53 @@ class LegSpec:
         """The patient's lateral direction for a leg, LPS."""
         side = side or self.sides()[0]
         return np.array([-1.0, 0.0, 0.0]) if side == "right" else np.array([1.0, 0.0, 0.0])
+
+    def artery_centre(self, name: str, side: str | None = None, z: float = 0.0) -> np.ndarray | None:
+        """Where artery ``name`` crosses height ``z``, (x, y) mm; None where it is
+        not filled. ``name`` is "peroneal", "anterior tibial", "posterior tibial"
+        or "trunk"."""
+        if self.artery_hu <= 0.0:
+            return None
+        side = side or self.sides()[0]
+        mirror = 1.0 if side == "right" else -1.0
+        f, t = self.fibula_centre(side, z), self.tibia_centre(side, z)
+        top = self.fibula_tip_z()[1]
+        origin = top - self.peroneal_origin_mm
+        # Behind the tibia, a little lateral: the posterior tibial and the trunk.
+        behind_tibia = t + np.array([-2.0 * mirror, 25.0])
+        if name in ("posterior tibial", "trunk"):
+            if name == "trunk":
+                return behind_tibia if origin < z <= top + 30.0 else None
+            return behind_tibia if self.posterior_tibial_ends_mm <= z <= origin else None
+        if name == "peroneal":
+            if not self.peroneal_end_mm <= z <= origin:
+                return None
+            blocked = self.peroneal_blocked_mm
+            if blocked is not None and blocked[0] <= z <= blocked[1]:
+                return None
+            # Beside the back of the fibula, on its inner side; over its last
+            # 20 mm it swings across to join the trunk.
+            beside = f + np.array([10.0 * mirror, 11.0])
+            join = float(np.clip((z - (origin - 20.0)) / 20.0, 0.0, 1.0))
+            return (1.0 - join) * beside + join * behind_tibia
+        if name == "anterior tibial":
+            if not self.anterior_tibial_ends_mm <= z <= top - 30.0:
+                return None
+            # In front of the membrane between the bones, part way from the tibia.
+            d = f - t
+            front = np.array([d[1], -d[0]])
+            front = front if front[1] < 0 else -front  # patient anterior is -y
+            front = front / np.linalg.norm(front)
+            return t + 0.59 * d + 8.0 * front
+        raise KeyError(name)
+
+    def artery_radius(self, name: str) -> float:
+        return {
+            "peroneal": self.peroneal_radius_mm,
+            "anterior tibial": self.anterior_tibial_radius_mm,
+            "posterior tibial": self.posterior_tibial_radius_mm,
+            "trunk": self.trunk_radius_mm,
+        }[name]
 
     def bounds(self) -> tuple[np.ndarray, np.ndarray]:
         top = self.fibula_length_mm + 45.0
@@ -173,6 +248,14 @@ def make_leg_phantom(spec: LegSpec = LegSpec()) -> Volume:
             # The leg's soft tissue, an ellipse round both bones.
             soft = np.hypot((xx - middle[0]) / 45.0, (yy - middle[1]) / 40.0) < 1.0
             value[soft] = SOFT_HU
+            # The arteries' lumens, in the soft tissue; the bones go over them.
+            for name in ARTERIES:
+                centre = spec.artery_centre(name, side, zk)
+                if centre is None:
+                    continue
+                d = np.hypot(xx - centre[0], yy - centre[1]) - spec.artery_radius(name)
+                fill = np.clip(0.5 - d / ramp, 0.0, 1.0)
+                value = value * (1.0 - fill) + spec.artery_hu * fill
             mirror = 1.0 if side == "right" else -1.0
             for centre, radius, twist in (
                 (f, float(fibula_radius(spec, np.array([zk / along]))[0]), 0.6),

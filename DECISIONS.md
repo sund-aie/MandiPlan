@@ -574,3 +574,50 @@ and in each slice the U of the jaw falls apart, so the arch was not found and th
 was not separated by itself. When that happens the arch is looked for once more at the lower
 threshold meant for thin bone. Only where the arch lies is taken from it: the bone is still
 separated at the threshold the user set.
+
+## The calf's arteries
+
+A surgeon's question was whether the app can find the blood vessels round the fibula, and be
+trained to. The app follows the calf's three arteries in a CT angiogram of the legs by plain
+image processing, and nothing is trained. No public CT angiogram of the calf has its vessels
+labelled. The one model made for this job (LEAS-Net, 495 head-and-neck patients' angiograms,
+Quant Imaging Med Surg 2025) has released neither code nor weights. Training one would take tens
+to hundreds of labelled cases and a graphics card with 10 GB or more, and a model shipped for
+surgical planning is a medical device (FDA clinical decision support, criterion 1; EU MDR rule
+11). What a surgeon needs from the angiogram is findable without one.
+
+- **Is there contrast?** Each slab of the leg, 1 mm thick, is smoothed 0.5 mm, and bright
+  spots outside the bones are looked for between and behind them. A spot is brighter than a
+  contrast threshold, 150 HU by default, the level a calf angiogram's bolus is triggered at
+  (LEAS-Net's methods). The threshold can be moved. In a plain CT blood is about 40 HU, no
+  brighter than muscle, so nothing is followed and the app says so. The public leg CT
+  (BoneReconstructionPlanner's test data) is a plain CT, and at 150 HU it shows no artery. Below
+  120 HU its tendons start to be followed, so anything named an artery that is dimmer than
+  200 HU is warned of. An angiogram's calf arteries average 253 to 357 HU (Rubin 2001).
+- **Which artery is which?** Spots are followed from slab to slab and named by where they lie
+  round the two bones. The anterior tibial is in front of the membrane between them, the
+  peroneal behind it beside the fibula, and the posterior tibial behind it nearer the tibia.
+- **Where does the peroneal start?** The peroneal artery's origin is put where it and the
+  posterior tibial are last seen apart. Above it is the trunk, given to the posterior tibial.
+  On the phantom it is found within 10 mm. CT angiography itself puts the origin 6 mm from where
+  surgery finds it, 5.5 against 6.1 cm below the head (Garvey 2012).
+- **Is the foot fed by the peroneal?** A tibial artery not followed to within 50 mm of the
+  ankle is warned of. Where one is thin or absent the peroneal may feed that side of the foot,
+  in 5.2% of legs (Abou-Foul & Borumandi 2016). Angiography changed the flap chosen in 20.1% of
+  patients, pooled over 16 low-quality studies (Alolabi 2019). The app does not decide the runoff: the user ticks that the radiologist has confirmed
+  it, and the exported tables say whether they did.
+- **How long is the pedicle?** It is the peroneal artery from its origin down to the graft's
+  top cut, measured along the artery. No source gives a formula; this is the working model, and
+  more is gained by freeing the vessels from bone below that.
+- **Where are the perforators?** They are mostly as fine as a CT's voxels or finer, and no
+  published method finds calf perforators by itself against surgery. They are entered where
+  the radiologist reports them, in mm below the fibula's head. Each is checked against the
+  plan's cuts, within ±10 mm by default: CT angiography puts them 3 mm (the median, Ettinger
+  2022) to 8.7 mm (the mean, Garvey 2012) from where surgery finds them. A perforator in the
+  bone taken out between pieces is warned of too.
+- **The nerve.** CT does not show the common peroneal nerve. It crosses the fibula's neck 2 to
+  4.5 cm below the head (Ducic 2013), which the 60 mm kept at the knee clears.
+
+Where the peroneal artery is followed, the side of the pieces the vessels lie on in the jaw is
+taken from it, not from the anatomy's usual place. Each slab is read with SimpleITK filters on
+one thread: the slabs are small, and an app short of memory may be refused threads.

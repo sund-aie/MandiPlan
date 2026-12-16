@@ -8,7 +8,9 @@ from PyQt6.QtWidgets import (
     QComboBox,
     QDoubleSpinBox,
     QFormLayout,
+    QHBoxLayout,
     QLabel,
+    QListWidget,
     QPushButton,
     QSpinBox,
     QTableWidget,
@@ -18,6 +20,7 @@ from PyQt6.QtWidgets import (
 )
 
 from ..geometry.fibula_plan import MAX_PIECES
+from ..geometry.leg_vessels import PERFORATOR_SPREAD_MM
 from ..instruments import blades, drills_for
 from .theme import set_role
 
@@ -64,6 +67,12 @@ class FibulaPanel(QWidget):
         self.leg_box = QComboBox()
         self.threshold = _spin(-500.0, 3000.0, 10.0, " HU", graft.threshold)
         self.threshold.setToolTip("Bone in the leg's CT: cortex is far above it, muscle below.")
+        self.contrast = _spin(0.0, 1000.0, 10.0, " HU", graft.contrast_hu)
+        self.contrast.setToolTip(
+            "The leg's arteries are followed where contrast makes them brighter than this: by "
+            "default 150 HU, the level an angiogram's bolus is triggered at. In a plain CT blood is "
+            "no brighter than muscle, and no artery can be seen."
+        )
         self.distal_keep = _spin(30.0, 150.0, 5.0, " mm", graft.distal_keep_mm)
         self.distal_keep.setToolTip(
             "Fibula left above the lateral malleolus for the ankle: Materialise keeps the graft "
@@ -71,8 +80,9 @@ class FibulaPanel(QWidget):
         )
         self.proximal_keep = _spin(30.0, 150.0, 5.0, " mm", graft.proximal_keep_mm)
         self.proximal_keep.setToolTip(
-            "Fibula left below the head, for the knee and the common peroneal nerve at the neck. "
-            "No figure is published; bone above the graft is freed to lengthen the vessels anyway."
+            "Fibula left below the head, for the knee and the common peroneal nerve, which crosses "
+            "the neck 2 to 4.5 cm below the head's tip; CT does not show it. Bone above the graft "
+            "is freed to lengthen the vessels anyway."
         )
 
         self.count_box = QComboBox()
@@ -161,6 +171,38 @@ class FibulaPanel(QWidget):
         self.summary.setWordWrap(True)
         self.vessels = QLabel("")
         self.vessels.setWordWrap(True)
+        self.arteries_text = QLabel("")
+        self.arteries_text.setWordWrap(True)
+        self.arteries_warnings = QLabel("")
+        self.arteries_warnings.setWordWrap(True)
+        self.runoff = QCheckBox("The radiologist has confirmed this leg's runoff")
+        self.runoff.setToolTip(
+            "That the anterior and posterior tibial arteries run on to the foot, so the peroneal "
+            "can be taken with the fibula. The app follows the arteries as a guide; it does not "
+            "decide this. Written into the exported tables."
+        )
+        self.perforator_at = _spin(0.0, 450.0, 5.0, " mm below the head", 150.0)
+        self.perforator_at.setToolTip(
+            "A skin perforator, where the radiologist reports it leaving the septum behind the "
+            "fibula: mm below the tip of the fibula's head (the head as found in this CT)."
+        )
+        self.perforator_spread = _spin(1.0, 30.0, 1.0, " mm", PERFORATOR_SPREAD_MM)
+        self.perforator_spread.setPrefix("± ")
+        self.perforator_spread.setToolTip(
+            "How far it may be off: CT angiography puts perforators 3 mm (the median) to 9 mm "
+            "(the mean) from where they are found at surgery. A cut this close to one is warned of."
+        )
+        self.add_perforator_button = QPushButton("Add perforator")
+        self.perforator_list = QListWidget()
+        self.perforator_list.setMaximumHeight(72)
+        self.remove_perforator_button = QPushButton("Remove the perforator chosen")
+        perforator_row = QHBoxLayout()
+        perforator_row.setContentsMargins(0, 0, 0, 0)
+        perforator_row.addWidget(self.perforator_at, 2)
+        perforator_row.addWidget(self.perforator_spread, 1)
+        perforator_row.addWidget(self.add_perforator_button, 1)
+        self.perforator_entry = QWidget()
+        self.perforator_entry.setLayout(perforator_row)
         self.warnings = QLabel("")
         self.warnings.setWordWrap(True)
         self.table = QTableWidget(0, len(self.COLUMNS))
@@ -172,6 +214,7 @@ class FibulaPanel(QWidget):
         form = QFormLayout()
         form.addRow("Leg", self.leg_box)
         form.addRow("Bone from", self.threshold)
+        form.addRow("Arteries from", self.contrast)
         form.addRow("Keep at the ankle", self.distal_keep)
         form.addRow("Keep at the knee", self.proximal_keep)
         form.addRow("Pieces", self.count_box)
@@ -196,6 +239,12 @@ class FibulaPanel(QWidget):
         layout.addWidget(self.summary)
         layout.addWidget(self.vessels)
         layout.addWidget(self.warnings)
+        layout.addWidget(self.arteries_text)
+        layout.addWidget(self.arteries_warnings)
+        layout.addWidget(self.runoff)
+        layout.addWidget(self.perforator_entry)
+        layout.addWidget(self.perforator_list)
+        layout.addWidget(self.remove_perforator_button)
         layout.addWidget(self.table)
         layout.addWidget(self.plate_on_graft)
         layout.addWidget(self.guide_button)
@@ -206,6 +255,14 @@ class FibulaPanel(QWidget):
         self.open_button.clicked.connect(self.leg_requested)
         self.leg_box.activated.connect(lambda _i: graft.choose_side(self.leg_box.currentData()))
         self.threshold.valueChanged.connect(graft.set_threshold)
+        self.contrast.valueChanged.connect(graft.set_contrast)
+        self.runoff.toggled.connect(graft.set_runoff_confirmed)
+        self.add_perforator_button.clicked.connect(
+            lambda: graft.add_perforator(self.perforator_at.value(), self.perforator_spread.value())
+        )
+        self.remove_perforator_button.clicked.connect(
+            lambda: graft.remove_perforator(self.perforator_list.currentRow())
+        )
         self.distal_keep.valueChanged.connect(lambda v: graft.set_setting("distal_keep_mm", v))
         self.proximal_keep.valueChanged.connect(lambda v: graft.set_setting("proximal_keep_mm", v))
         self.count_box.activated.connect(
@@ -314,6 +371,7 @@ class FibulaPanel(QWidget):
                 f"{graft.threshold:.0f} HU).",
                 "hint",
             )
+        self._refresh_arteries()
         plan = graft.plan
         self.guide_button.setEnabled(plan is not None)
         self._refresh_guide_report()
@@ -346,10 +404,16 @@ class FibulaPanel(QWidget):
             up, out = graft.vessels
             height = "low" if up < -0.35 else "high" if up > 0.35 else "half-way up"
             side = "inner" if out < -0.35 else "outer" if out > 0.35 else "lower or upper"
+            followed = graft.peroneal is not None
             _say(
                 self.vessels,
-                f"The peroneal vessels run down the back of the fibula: in the jaw they lie "
-                f"{height}, on its {side} side. Turn the fibula or take the other leg to move them.",
+                (
+                    "The peroneal artery, as followed in the angiogram, lies "
+                    if followed
+                    else "The peroneal vessels run down the back of the fibula: in the jaw they lie "
+                )
+                + f"{height}{' in the jaw' if followed else ''}, on its {side} side. Turn the fibula "
+                "or take the other leg to move them.",
                 "hint",
             )
         _say(self.warnings, "\n".join(plan.warnings), "warning")
@@ -368,6 +432,33 @@ class FibulaPanel(QWidget):
                 item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                 self.table.setItem(row, column, item)
         self.table.resizeColumnsToContents()
+
+    def _refresh_arteries(self) -> None:
+        """The leg's arteries as its CT shows them, and the perforators entered."""
+        graft = self.graft
+        has_leg = graft.fibula is not None
+        for widget in (self.runoff, self.perforator_entry, self.perforator_list, self.remove_perforator_button):
+            widget.setEnabled(has_leg)
+        self.runoff.blockSignals(True)
+        self.runoff.setChecked(has_leg and graft.side in graft.runoff_confirmed)
+        self.runoff.blockSignals(False)
+        self.perforator_list.clear()
+        if not has_leg:
+            _say(self.arteries_text, "", "hint")
+            _say(self.arteries_warnings, "", "warning")
+            return
+        for n, perforator in enumerate(graft.side_perforators, 1):
+            self.perforator_list.addItem(
+                f"{n}: {perforator.below_head_mm:.0f} mm below the head, ± {perforator.spread_mm:.0f} mm"
+            )
+        lines, warnings = graft.vessel_report()
+        if graft.arteries is not None and graft.arteries.arteries:
+            lines.append(
+                "In the leg's view: the peroneal artery red, the anterior tibial orange, the "
+                "posterior tibial purple; perforators blue."
+            )
+        _say(self.arteries_text, "\n".join(lines), "hint")
+        _say(self.arteries_warnings, "\n".join(warnings), "warning")
 
     def _make_guide(self) -> None:
         self.graft.make_guide()

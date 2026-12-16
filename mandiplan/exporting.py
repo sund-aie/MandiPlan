@@ -557,6 +557,13 @@ def fibula_plan_lines(graft) -> list[str]:
     for hole, reason in graft.refused_drills:
         lines.append(f"Plate hole {hole} is on the graft but not drilled: it {reason}.")
     lines.extend(f"Warning: {w}" for w in plan.warnings)
+    found, more = graft.vessel_report()
+    lines.extend(f"Vessels: {line}" for line in found)
+    lines.extend(f"Warning: {w}" for w in more)
+    lines.append(
+        "Runoff (both tibial arteries to the foot) confirmed by the radiologist, as the user ticked it: "
+        + ("yes." if graft.side in graft.runoff_confirmed else "no.")
+    )
     return lines
 
 

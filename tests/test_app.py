@@ -445,6 +445,73 @@ def test_a_fibula_graft_is_planned_from_a_ct_of_the_legs(window, tmp_path):
     graft.set_scan(None)
 
 
+def test_the_leg_arteries_are_shown_and_the_perforators_checked(window, tmp_path):
+    from make_leg_phantom import LegSpec, make_leg_phantom
+
+    from mandiplan.exporting import write_fibula_table
+
+    session = window.session
+    view = window.view3d
+    panel = window.fibula_panel
+    session.clear_planes()
+    mid = session.frames.length_mm / 2.0
+    for s, sign in ((mid + 5.0, +1.0), (mid + 35.0, -1.0)):
+        index = session.frames.index_of(s)
+        session.add_plane(session.frames.points[index], sign * session.frames.tangents[index])
+    session.build_reconstruction()
+    graft = session.fibula
+    graft.set_setting("min_piece_mm", 12.0)
+
+    # A plain CT: no artery to follow, and the panel says so.
+    graft.set_scan(make_leg_phantom(LegSpec(side="right", spacing=(0.8, 0.8, 1.0))))
+    assert graft.plan is not None, graft.problem
+    assert "No contrast is seen" in panel.arteries_warnings.text()
+    assert graft.arteries_mesh() is None and "run down the back of the fibula" in panel.vessels.text()
+
+    # An angiogram: the three arteries, named in the panel and drawn in the leg's view.
+    graft.set_scan(make_leg_phantom(LegSpec(side="right", spacing=(0.8, 0.8, 1.0), artery_hu=320.0)))
+    assert set(graft.arteries.arteries) == {"peroneal", "anterior tibial", "posterior tibial"}
+    assert graft.plan is not None, graft.problem
+    text = panel.arteries_text.text()
+    assert "Peroneal artery: seen from" in text and "Pedicle: about" in text and "red" in text
+    assert panel.arteries_warnings.text() == ""
+    assert "as followed in the angiogram" in panel.vessels.text()
+    panel.leg_view.setChecked(True)
+    assert view.leg_vessels_actor.GetVisibility()
+    assert view.leg_vessels_mapper.GetInput().GetNumberOfPoints() > 500
+    assert not view.leg_perforators_actor.GetVisibility()
+
+    # A perforator where the radiologist reports it, just below the graft's top
+    # cut: drawn in the leg, and the cut beside it warned of.
+    top = max(piece.s_proximal for piece in graft.plan.pieces)
+    panel.perforator_at.setValue(round(graft.fibula.length_mm - (top - 3.0)))
+    panel.add_perforator_button.click()
+    assert panel.perforator_list.count() == 1
+    assert view.leg_perforators_actor.GetVisibility() and view.leg_spread_actor.GetVisibility()
+    assert "from perforator 1, within the 10 mm it may be off" in panel.arteries_warnings.text()
+    panel.perforator_list.setCurrentRow(0)
+    panel.remove_perforator_button.click()
+    assert panel.perforator_list.count() == 0 and not view.leg_perforators_actor.GetVisibility()
+    assert panel.arteries_warnings.text() == ""
+    panel.leg_view.setChecked(False)
+    assert not view.leg_vessels_actor.GetVisibility()
+
+    # The arteries, and the runoff as the user says it is confirmed, go into the tables.
+    text = write_fibula_table(tmp_path / "cuts.csv", graft).read_text()
+    assert "Vessels: Peroneal artery: seen from" in text
+    assert "confirmed by the radiologist, as the user ticked it: no." in text
+    panel.runoff.setChecked(True)
+    assert "as the user ticked it: yes." in write_fibula_table(tmp_path / "cuts.csv", graft).read_text()
+
+    # A contrast threshold above the lumens: nothing is followed.
+    panel.contrast.setValue(400.0)
+    assert not graft.arteries.enhanced and "No contrast is seen" in panel.arteries_warnings.text()
+    panel.contrast.setValue(150.0)
+    session.clear_planes()
+    graft.set_scan(None)
+    assert graft.arteries is None and panel.arteries_text.text() == ""
+
+
 def _plate_on_the_graft(graft):
     """A stand-in for a bent plate: two holes on each piece's outer face as it
     lies in the jaw, a third and two thirds along it, axes out of the bone."""

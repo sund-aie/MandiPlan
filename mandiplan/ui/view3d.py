@@ -33,6 +33,7 @@ from vtkmodules.qt.QVTKRenderWindowInteractor import (  # noqa: E402
 )
 
 from ..geometry.resection import resected_mask  # noqa: E402
+from ..render.leg_vessels_mesh import PERFORATOR_COLOUR, perforators_polydata  # noqa: E402
 from .convert_helpers import empty_polydata, points_to_polydata  # noqa: E402
 from .modes import Mode  # noqa: E402
 from .theme import VIEWPORT_BACKGROUND  # noqa: E402
@@ -482,6 +483,32 @@ class View3D(QWidget):
         self.leg_guide_actor.GetProperty().SetOpacity(0.85)
         self.leg_guide_actor.VisibilityOff()
         self.renderer.AddActor(self.leg_guide_actor)
+        # The leg's arteries, as its CT angiogram shows them, and the perforators.
+        self.leg_vessels_mapper = vtk.vtkPolyDataMapper()
+        self.leg_vessels_mapper.SetInputData(empty_polydata())
+        self.leg_vessels_mapper.SetColorModeToDirectScalars()
+        self.leg_vessels_mapper.SetScalarModeToUsePointData()
+        self.leg_vessels_actor = vtk.vtkActor()
+        self.leg_vessels_actor.SetMapper(self.leg_vessels_mapper)
+        self.leg_vessels_actor.VisibilityOff()
+        self.renderer.AddActor(self.leg_vessels_actor)
+        self.leg_perforators_mapper = vtk.vtkPolyDataMapper()
+        self.leg_perforators_mapper.SetInputData(empty_polydata())
+        self.leg_perforators_mapper.ScalarVisibilityOff()
+        self.leg_perforators_actor = vtk.vtkActor()
+        self.leg_perforators_actor.SetMapper(self.leg_perforators_mapper)
+        self.leg_perforators_actor.GetProperty().SetColor(*PERFORATOR_COLOUR)
+        self.leg_perforators_actor.VisibilityOff()
+        self.renderer.AddActor(self.leg_perforators_actor)
+        self.leg_spread_mapper = vtk.vtkPolyDataMapper()
+        self.leg_spread_mapper.SetInputData(empty_polydata())
+        self.leg_spread_mapper.ScalarVisibilityOff()
+        self.leg_spread_actor = vtk.vtkActor()
+        self.leg_spread_actor.SetMapper(self.leg_spread_mapper)
+        self.leg_spread_actor.GetProperty().SetColor(*PERFORATOR_COLOUR)
+        self.leg_spread_actor.GetProperty().SetOpacity(0.2)
+        self.leg_spread_actor.VisibilityOff()
+        self.renderer.AddActor(self.leg_spread_actor)
         self._leg_view_shown = False
         self._leg_saved: list[tuple] = []
 
@@ -710,7 +737,10 @@ class View3D(QWidget):
         ]
 
     def _leg_actors(self) -> list:
-        return [self.leg_bone_actor, self.leg_pieces_actor, self.leg_cuts_actor, self.leg_guide_actor]
+        return [
+            self.leg_bone_actor, self.leg_pieces_actor, self.leg_cuts_actor, self.leg_guide_actor,
+            self.leg_vessels_actor, self.leg_perforators_actor, self.leg_spread_actor,
+        ]
 
     def refresh_fibula(self) -> None:
         """The fibula's pieces where they go in the jaw; the leg view, if shown."""
@@ -740,6 +770,16 @@ class View3D(QWidget):
         self.leg_pieces_actor.SetVisibility(pieces is not None)
         self.leg_cuts_actor.SetVisibility(cuts is not None)
         self.leg_guide_actor.SetVisibility(guide is not None)
+        vessels = graft.arteries_mesh()
+        self.leg_vessels_mapper.SetInputData(vessels if vessels is not None else empty_polydata())
+        self.leg_vessels_actor.SetVisibility(vessels is not None)
+        points = graft.perforator_points()
+        balls = perforators_polydata(points)
+        spread = perforators_polydata(points, [p.spread_mm for p in graft.side_perforators])
+        self.leg_perforators_mapper.SetInputData(balls if balls is not None else empty_polydata())
+        self.leg_spread_mapper.SetInputData(spread if spread is not None else empty_polydata())
+        self.leg_perforators_actor.SetVisibility(balls is not None)
+        self.leg_spread_actor.SetVisibility(spread is not None)
 
     def refresh_leg_view(self) -> None:
         """Swap the jaw for the leg's fibula, with its cuts and pieces, or back."""

@@ -65,8 +65,9 @@ COURSE_TOLERANCE_MM = 2.0
 #: Fibula left at the ankle, mm from the malleolus' tip: Materialise keeps the
 #: graft 70 mm clear (KLS Martin 80, the surgical atlases 50 to 60).
 DISTAL_KEEP_MM = 70.0
-#: Fibula left at the knee, mm from the head's tip: no figure is published; the
-#: common peroneal nerve winds round the neck just below the head.
+#: Fibula left at the knee, mm from the head's tip: the common peroneal nerve
+#: crosses the neck 2 to 4.5 cm below the tip, and cuts are kept at least about
+#: 4 cm below it (Ducic 2013; the AO's reference). CT does not show the nerve.
 PROXIMAL_KEEP_MM = 60.0
 #: Bone left between neighbouring cuts at their closest, mm: as
 #: BoneReconstructionPlanner leaves; a saw's kerf (0.5 to 1 mm) fits inside it.
@@ -724,20 +725,29 @@ def with_guide(
     return np.vstack([rim, np.array(corners)])
 
 
-def vessels_in_jaw(plan: FibulaPlan, fibula, course: Course) -> tuple[float, float]:
+def vessels_in_jaw(plan: FibulaPlan, fibula, course: Course, artery=None) -> tuple[float, float]:
     """Where the peroneal vessels end up round the fibula in the jaw.
 
     They run down the back of the fibula, on its inner side (posterior and
-    medial in the leg). Returns how much that side faces up (+1) or down (-1)
-    and out of the jaw (+1) or in (-1), in the piece the vessels leave from.
+    medial in the leg); or, given the peroneal ``artery`` as followed in an
+    angiogram (``geometry/leg_vessels.py``), where it is. Returns how much that
+    side faces up (+1) or down (-1) and out of the jaw (+1) or in (-1), in the
+    piece the vessels leave from.
     """
     pedicle = max(plan.pieces, key=lambda p: p.s_proximal)
     s = 0.5 * (pedicle.s_distal + pedicle.s_proximal)
     axis = fibula.axis_at(s)
-    posterior = np.array([0.0, 1.0, 0.0])  # patient LPS: +y is posterior
-    posterior = _unit(posterior - float(posterior @ axis) * axis)
-    medial = -fibula.lateral_at(s)
-    back = _unit(posterior + medial)
+    back = None
+    if artery is not None and artery.low_s <= s <= artery.high_s:
+        towards = artery.point_at(s) - fibula.point_at(s)
+        towards = towards - float(towards @ axis) * axis
+        if np.linalg.norm(towards) > 1.0:
+            back = _unit(towards)
+    if back is None:
+        posterior = np.array([0.0, 1.0, 0.0])  # patient LPS: +y is posterior
+        posterior = _unit(posterior - float(posterior @ axis) * axis)
+        medial = -fibula.lateral_at(s)
+        back = _unit(posterior + medial)
     in_jaw = pedicle.to_jaw.rotation @ back
     middle = int(np.argmin(np.linalg.norm(course.points - 0.5 * (pedicle.start + pedicle.end), axis=1)))
     return float(in_jaw @ course.up[middle]), float(in_jaw @ course.outward[middle])
