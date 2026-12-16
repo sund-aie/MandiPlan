@@ -15,6 +15,7 @@ import vtk
 
 from .constants import ATTRIBUTION, DISCLAIMER
 from .geometry.bending_guide import DESIGN_FORCE_N, KEY_SAFETY_FACTOR, MISUSE_FORCE_N, PIN_TEST_PLAYS_MM, PRESS_STEPS
+from .geometry.jaw_guide import SCREW_DEPTH_MM
 from .geometry.plate import PlatePlan, ribbon_mesh
 from .render.convert import triangles_to_polydata
 
@@ -654,6 +655,36 @@ def write_fibula_guide(path: str | Path, graft) -> tuple[list[Path], Path]:
     table = write_fibula_table(path.with_name(path.stem + "-cuts.csv"), graft)
     if any(part.guide.drills for part in parts):
         write_fibula_drills(path.with_name(path.stem + "-drills.csv"), graft)
+    return stls, table
+
+
+def write_jaw_guide(path: str | Path, jaw) -> tuple[list[Path], Path]:
+    """The guide for the jaw's cuts, as checked, in its pieces, and a table of
+    its cuts, screws and the plate's holes it drills, under what its check found."""
+    path = Path(path)
+    if not jaw.parts and not jaw.make():
+        raise ValueError("the jaw's guide could not be made for these cuts")
+    stls = []
+    for k, part in enumerate(jaw.parts):
+        name = path if len(jaw.parts) == 1 else path.with_name(f"{path.stem}-cut-{part.guide.cuts[0].number}.stl")
+        stls.append(write_surface_stl(name, part.mesh))
+    table = path.with_name(path.stem + ".csv")
+    blade = jaw.blade()
+    with table.open("w", newline="") as handle:
+        _write_header(handle, [f"Blade: {blade.label}; slots {jaw.slot_mm:.2f} mm.", *jaw.lines()])
+        writer = csv.writer(handle)
+        writer.writerow(["what", "number", "piece", "where along the arch (mm)", "height over the lower border (mm)",
+                         "size (mm)", "depth (mm)", "from its cut (mm)"])
+        for part in jaw.parts:
+            for cut in part.guide.cuts:
+                writer.writerow(["cut", cut.number, part.name, _num(cut.s), "", _num(jaw.slot_mm),
+                                 _num(cut.high - cut.low), ""])
+            for drill in part.guide.drills:
+                writer.writerow(["plate hole drilled", drill.hole, part.name, "", "", _num(drill.diameter),
+                                 _num(drill.top - drill.exit + 1.0), ""])
+            for k, screw in enumerate(part.guide.screws):
+                writer.writerow(["screw, monocortical", k + 1, part.name, _num(screw.s_mm),
+                                 _num(screw.above_border_mm), "2.0", _num(SCREW_DEPTH_MM), _num(screw.from_cut_mm)])
     return stls, table
 
 

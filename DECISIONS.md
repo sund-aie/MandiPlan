@@ -621,3 +621,115 @@ surgical planning is a medical device (FDA clinical decision support, criterion 
 Where the peroneal artery is followed, the side of the pieces the vessels lie on in the jaw is
 taken from it, not from the anatomy's usual place. Each slab is read with SimpleITK filters on
 one thread: the slabs are small, and an app short of memory may be refused threads.
+
+## The jaw's own cutting guide
+
+A surgeon asked for a guide for the mandible, so that the resection takes exactly the bone the
+fibula's pieces are cut to replace. The guide cuts the jaw at the resection's planes, the
+same planes the fibula plan's chain of pieces ends on. Before any cut, it also drills the
+bent plate's holes in the two ends of the jaw that stay. Put back in those holes, the plate
+holds the jaw's ends where they were, with the pieces between them. With a fibula plan, its
+check sets the chain's end faces against the cuts, in millimetres and degrees.
+
+- **Where the kerf falls.** Each slot's wall on the kept side lies on the planned cut, so
+  the blade's kerf comes out of the bone removed. The removed bone's cut face then lies one
+  kerf nearer the lesion, and the report says to plan the cut at the margin plus the kerf.
+  No paper says where its kerf falls; this is the planner's own inference. The teeth's set,
+  0.1 mm each side for the default blade, still takes from the kept end, as on the fibula
+  guide.
+- **The slot.** It runs from 1.5 mm under the lower border to 1.5 mm over the top of the
+  bone, and is open at the top. Brouwer de Koning 2021 sawed above a slot that stopped short.
+  Its walls are 3 mm thick and stand 10 mm over the shell, some 13 mm of guide; 15 mm held a
+  blade to about a degree in Kwan 2023's bench cuts. The lean each slot allows,
+  atan(room / depth), is reported per cut, with where the cut can come out of the far
+  cortex.
+- **The seat.** The shell is 3 mm thick and stands 0.3 mm off the bone, as BRP's does. Under
+  the lower border it stands 0.6 mm off, because rigid guides have been found sitting off the
+  inferior cortex (McKay 2026). It covers the jaw's outer half and runs round under the
+  border, and lifts straight off outwards: nothing of it lies behind the bone seen from that
+  way. It is 14 mm high, or as high as the plate's sleeves need, and stops 3 mm short of the
+  top of the bone. The seat's area is reported, since it is periosteum that must be lifted.
+- **One piece or two.** By default the two cuts' guides are one piece, joined by a bar
+  standing 3 mm off the bone taken out, so nothing presses on it. They can instead be seated
+  on that bone, or made as two pieces with a warning: joined guides landed 0.7 mm from plan
+  in cadavers, against 2.1 mm for separate pieces (Weijs 2025).
+- **The plate's holes.** In each kept end, up to three holes are drilled through sleeves:
+  those the plan screws, nearest the cut first. A hole whose drill would come within 1.5 mm
+  of its cut is refused. Holes further along are drilled through the plate once it is on;
+  holes over the bone taken out are the graft's, and the fibula guide drills those.
+- **Screws.** Two monocortical 2.0 × 5 mm screws in 2.2 mm holes hold each kept end. They
+  sit off the plate's footprint (Asensio-Salazar 2024), as near the lower border as there is
+  room. On the phantom, a plate 7 mm over the border left no room below it, so the screws go
+  over the plate on a raised strip of shell. A kept end with no room is held by drill bits
+  left in its plate holes.
+- **Finding its place.** A guide that can slide on the jaw before its screws are in carries
+  its cuts with it. The check presses each kept end's seat on at its middle, along the bone's
+  mean normal there, and tries every rigid motion that lifts neither off; a motion that would
+  press one end and lift the other is turned until it does neither. It reports how far the
+  loosest motion carries any point of a cut's face along the arch before the seat meets bone.
+  The candidate motions include the contact's softest directions, the smallest singular
+  vectors of the seat's normals, because random motions missed a free slide. The loosest are
+  then moved for real, step by step. The bone is smoothed 0.6 mm for this: the guide copies
+  the scan's voxel steps, and on the phantom those alone held it to 1.2 mm, a place it cannot
+  really find. Five things were found by testing:
+  - The first measure counted rocking about an axis along the arch, which hardly moves the
+    cuts. It now measures the cuts' faces.
+  - On the phantom, a bar the same all along its arch, the guide slides freely, joined or
+    not, and the check says so.
+  - A guide on a flat block slides freely. The same guide over a 2 mm ridge is held to
+    0.56 mm: its 0.3 mm gaps, plus the turn they allow, carried to the far corner of a cut
+    face 5 mm inside the bone.
+  - Pressing a joined guide at its seat's middle pressed nothing: on a real jaw that middle
+    lies over the bone taken out, or in the air inside the arch. Each kept end is now pressed
+    on its own.
+  - Joined, both cuts move together, so the gap between them keeps its length and its angles:
+    the fibula's pieces still fill it, only placed off the plan. Apart, each piece lands off
+    the plan on its own, and the gap can come out longer or shorter by the sum of the two,
+    which the report gives.
+- **On a real jaw.** The guide was made through the app's own session, at printing
+  resolution, on BoneReconstructionPlanner's public head CT (512 × 512 × 207 voxels of
+  0.34 × 0.34 × 0.63 mm), for a resection of 62.2 mm of the front of the jaw whose lesion has
+  left only a thin strip of the lower border. That jaw found five faults the phantom had not,
+  all now fixed:
+  - The planning box was drawn round the arch curve, which in this scan runs through the
+    teeth, so it cut off the lower border 35 mm and more under it. The box is now drawn from
+    each station's own frame, 55 mm down, 22 up and 38 out either way.
+  - A grid keeps the largest bone in its box. In a piece's box that was not always the jaw it
+    sits on, since where the lesion has thinned the cortex below the threshold the jaw falls
+    into pieces. A piece's grid now keeps every bone that holds the guide's anchors, points
+    deep in the bone it sits on.
+  - A section through the front of the jaw holds the teeth and the jaw's body apart, and the
+    profile jumped between them. The body is now the section's lowest piece of any size, and
+    a station whose lower border lies more than 6 mm from its neighbours' is measured again
+    near theirs.
+  - The bar followed the bone, so it broke where the lesion had eaten the bone. It now runs
+    on a line drawn from the two cuts' lower borders and outer faces, and is made even where
+    no bone is near.
+  - The lift-off map, built from the grid's points, fell short of the bone's surface by up to
+    a step, and the guide caught 0.12 mm as it came off. Built from the surface itself and
+    rounded up two cells, it cut a tenth of every sleeve on the phantom. Built finely, its
+    empty cells filled but none raised, it let a cell keep the height of lower bone beside
+    higher bone. It also missed thin bone that the guide's own grid holds and the planning
+    grid does not. The guide caught again, by up to 0.57 mm. The map is now made from the grid
+    each piece is made on, in 0.25 mm cells raised once, with the planning grid's bone beyond
+    that grid's box. A sleeve that grid would not keep whole is not drilled.
+
+  Now every way of joining it passes. Each piece stands 0.31 to 0.38 mm off the bone at its
+  closest and lifts straight off. A 0.40 mm blade runs down its 1.00 mm slots with 0.60 mm of
+  play and can lean 1.3 to 1.8°. Every slot spans the jaw's whole height, and none lets the
+  saw into the jaw that stays. Its screws stand 7 to 16 mm over the lower border and 8.9 mm or
+  more from their cuts. Of the five plate holes it is to drill, four are drilled, 7.3 mm or
+  more from their cuts. The fifth would catch its sleeve on the bone as the guide comes off,
+  whichever way the guide is joined. The fibula's three pieces lie end to end from cut to
+  cut. The seats are 21 cm² joined by the bar, 37 cm² seated, and 15 cm² for each separate
+  piece. Pressed on, the guide could still slide before its screws are in: 3.1 mm joined by
+  the bar, 2.0 mm seated, and 1.6 mm for each separate piece, so the gap between the cuts
+  can come out 3.2 mm off. In patients, placed templates have been found 3.1 and 3.8 mm off
+  the plan at their two ends, on average (Weijs 2016): the same order as the slide found
+  here. In a trial, the gap slot guides left came within 0.37 mm (one SD) of the plan's
+  (El-Mahallawy 2024), and a joined guide keeps its gap wherever it lands. This jaw's body is
+  too even to hold a guide by shape alone to the 0.5 mm the check asks. Its screws, put in
+  where it sits, hold the cuts.
+- **What it does not see.** The mandibular canal, the mental foramen and the roots are not
+  traced. Every screw and drill is to be checked on the scan; the AO puts screws 5 to 6 mm
+  below the mental foramen.

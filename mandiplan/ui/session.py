@@ -399,6 +399,10 @@ class Session(QObject):
         self.plate_on_graft = True
         self._graft_jaw = None
         self.fibula.plan_changed.connect(self._graft_plan_changed)
+        #: The guide for the jaw's own cuts, drilling the plate's holes in its kept ends.
+        from .jaw_guide_session import JawGuideSession
+
+        self.jaw_guide = JawGuideSession(self)
 
     # -- volume -----------------------------------------------------------
 

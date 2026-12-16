@@ -168,9 +168,15 @@ def bone_distance(volume, fibula, threshold: float, lo, hi, step: float) -> Grid
     """Signed distance to the fibula's surface over the box ``lo``..``hi``, mm:
     negative inside the bone. The scan is resampled to ``step`` first, so the
     surface is the scan's own at ``threshold``, to a fraction of a step."""
+    return distance_to_bone(fibula_volume(volume, fibula), threshold, lo, hi, step)
+
+
+def distance_to_bone(bone, threshold: float, lo, hi, step: float, keep=None) -> Grid:
+    """Signed distance to the surface of the largest piece of bone in ``bone``
+    (a volume) over the box ``lo``..``hi``, mm: negative inside it. Given points
+    ``keep`` deep in the bone wanted, the pieces holding them instead."""
     import SimpleITK as sitk
 
-    bone = fibula_volume(volume, fibula)
     image = sitk.GetImageFromArray(np.ascontiguousarray(bone.array, dtype=np.float32))
     image.SetSpacing(tuple(float(v) for v in bone.spacing))
     image.SetOrigin(tuple(float(v) for v in bone.origin))
@@ -188,7 +194,20 @@ def bone_distance(volume, fibula, threshold: float, lo, hi, step: float) -> Grid
     # tissue just over the threshold beside it (a contrast-filled vessel, a
     # fascia, noise) are pieces of their own, and a guide would wrap each one.
     pieces = sitk.RelabelComponent(sitk.ConnectedComponent(mask, True), sortByObjectSize=True)
-    mask = sitk.Cast(pieces == 1, sitk.sitkUInt8)
+    chosen = [1]
+    if keep is not None and len(keep):
+        index = np.rint((np.asarray(keep, dtype=float).reshape(-1, 3) - lo) / step).astype(int)
+        index = index[np.all((index >= 0) & (index < size), axis=1)]
+        hit = np.array([pieces.GetPixel(*(int(v) for v in i)) for i in index], dtype=int)
+        hit = hit[hit > 0]
+        if len(hit):
+            labels, counts = np.unique(hit, return_counts=True)
+            # Not a piece only an odd point of them fell in.
+            chosen = [int(v) for v in labels[counts >= max(1, 0.05 * len(hit))]]
+    mask = pieces == chosen[0]
+    for label in chosen[1:]:
+        mask = mask | (pieces == label)
+    mask = sitk.Cast(mask, sitk.sitkUInt8)
     distance = sitk.SignedMaurerDistanceMap(
         mask, insideIsPositive=False, squaredDistance=False, useImageSpacing=True
     )
@@ -602,22 +621,26 @@ class TopMap:
     STEP_MM = 0.5
 
     @classmethod
-    def of(cls, bone_points, origin, axis, side, across) -> "TopMap":
+    def of(cls, bone_points, origin, axis, side, across, step: float | None = None,
+           fill: int = 0, grow: int = 2) -> "TopMap":
+        """The map of ``bone_points`` seen along ``side`` from ``origin``. The
+        surface's points are about a voxel apart: the cells between them are
+        filled, each with the highest of its neighbours, ``fill`` times; then
+        every cell is raised so ``grow`` times (the bone's top rounded up)."""
         rel = np.asarray(bone_points, dtype=float) - origin
         u, x, y = rel @ axis, rel @ side, rel @ across
-        step = cls.STEP_MM
+        step = cls.STEP_MM if step is None else float(step)
         u0, y0 = float(u.min()) - step, float(y.min()) - step
         shape = (int(np.ceil((u.max() - u0) / step)) + 3, int(np.ceil((y.max() - y0) / step)) + 3)
         values = np.full(shape, -np.inf)
         np.maximum.at(values, (np.rint((u - u0) / step).astype(int), np.rint((y - y0) / step).astype(int)), x)
-        # The surface's points are about a voxel apart: fill the cells between them,
-        # each with the highest of its neighbours (the bone's top rounded up).
-        for _ in range(2):
+        for k in range(fill + grow):
             padded = np.pad(values, 1, constant_values=-np.inf)
-            values = np.max(
+            grown = np.max(
                 [padded[1 + di : 1 + di + shape[0], 1 + dj : 1 + dj + shape[1]] for di in (-1, 0, 1) for dj in (-1, 0, 1)],
                 axis=0,
             )
+            values = np.where(np.isfinite(values), values, grown) if k < fill else grown
         return cls(u0, y0, step, values)
 
     def at(self, u: np.ndarray, y: np.ndarray) -> np.ndarray:

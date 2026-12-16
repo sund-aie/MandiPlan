@@ -1591,6 +1591,7 @@ class ExportPanel(QWidget):
         ("bends", "Bend table (CSV)", "Angle at every screw hole."),
         ("steps", "Bench steps (CSV)", "The bending steps for the chosen kit, in order."),
         ("resection", "Resection summary (CSV)", "Cut positions, angles and margins."),
+        ("jaw-guide", "Jaw cutting guide (STL + table)", "The guide for the jaw's own cuts: a slot for each, the whole height of the jaw, its kept wall on the planned cut so the saw's kerf comes out of the bone removed; sleeves that drill the bent plate's holes in the jaw that stays before any cut, so the plate puts its ends back where they were; screws off the plate. It goes on the jaw's outer face and under its lower border, and lifts straight off. Checked in use, with the gap the cuts leave against the fibula's pieces."),
         ("fibula-guide", "Fibula cutting guide (STL + cut list)", "The guide that sits on the fibula with a slot or window for every cut and holes for its screws, checked in use; with the cut list: each piece, where its cuts cross the fibula and how they lean."),
         ("fibula-pieces", "Fibula pieces in the jaw (STL)", "The planned pieces of fibula where they go in the jaw, to print with the jaw as a model."),
     )
@@ -1668,6 +1669,8 @@ class ExportPanel(QWidget):
                 self.head_source = _hint("")
                 head_form.addRow(self.head_source)
                 layout.addWidget(_Section("Your bender's head", measured))
+            if key == "jaw-guide":
+                layout.addWidget(_Section("The jaw's guide", self._jaw_guide_options(session)))
         layout.addStretch(1)
         for signal in (
             session.reconstruction_changed,
@@ -1677,6 +1680,90 @@ class ExportPanel(QWidget):
             session.mandible_changed,
         ):
             signal.connect(self.refresh)
+        session.jaw_guide.changed.connect(self._show_jaw_guide)
+        self.refresh()
+
+    #: How the two cuts' guides are held together, as the panel names it.
+    JOIN_NAMES = (
+        ("bar", "One piece, a bar clear of the bone removed"),
+        ("seated", "One piece, seated on the bone removed"),
+        ("apart", "A piece for each cut"),
+    )
+
+    def _jaw_guide_options(self, session) -> QWidget:
+        from ..instruments import blades
+
+        jaw = session.jaw_guide
+        options = QWidget()
+        form = QFormLayout(options)
+        self.jaw_blade = QComboBox()
+        for blade in blades():
+            self.jaw_blade.addItem(blade.label, blade.id)
+            self.jaw_blade.setItemData(self.jaw_blade.count() - 1, blade.basis(), Qt.ItemDataRole.ToolTipRole)
+        self.jaw_blade.addItem("A blade I have measured\u2026", "custom")
+        self.jaw_blade.setCurrentIndex(max(self.jaw_blade.findData(jaw.blade_id), 0))
+        self.jaw_blade.activated.connect(lambda _i: jaw.set("blade_id", self.jaw_blade.currentData()))
+        form.addRow("Saw blade", self.jaw_blade)
+        self.jaw_cut = QDoubleSpinBox()
+        self.jaw_cut.setRange(0.2, 2.0)
+        self.jaw_cut.setDecimals(2)
+        self.jaw_cut.setSingleStep(0.05)
+        self.jaw_cut.setSuffix(" mm")
+        self.jaw_cut.setKeyboardTracking(False)
+        self.jaw_cut.setValue(jaw.custom_cut_mm)
+        self.jaw_cut.setToolTip("The width your blade cuts, measured: the kerf in a test cut.")
+        self.jaw_cut.valueChanged.connect(lambda value: jaw.set("custom_cut_mm", float(value)))
+        form.addRow("Its cut, measured", self.jaw_cut)
+        self.jaw_play = QDoubleSpinBox()
+        self.jaw_play.setRange(0.0, 0.3)
+        self.jaw_play.setDecimals(2)
+        self.jaw_play.setSingleStep(0.05)
+        self.jaw_play.setSuffix(" mm")
+        self.jaw_play.setKeyboardTracking(False)
+        self.jaw_play.setValue(jaw.slot_play_mm)
+        self.jaw_play.setToolTip("Added each side of the blade's cut: the slot's width is the cut and twice this.")
+        self.jaw_play.valueChanged.connect(lambda value: jaw.set("slot_play_mm", float(value)))
+        form.addRow("Slot play per side", self.jaw_play)
+        self.jaw_join = QComboBox()
+        for value, text in self.JOIN_NAMES:
+            self.jaw_join.addItem(text, value)
+        self.jaw_join.setCurrentIndex(max(self.jaw_join.findData(jaw.join), 0))
+        self.jaw_join.setToolTip(
+            "Guides joined across the defect put the cuts 0.7 mm from plan in cadavers, against 2.1 mm for "
+            "separate pieces (Weijs 2025)."
+        )
+        self.jaw_join.activated.connect(lambda _i: jaw.set("join", self.jaw_join.currentData()))
+        form.addRow("Two cuts", self.jaw_join)
+        self.jaw_drill = QCheckBox("Drill the bent plate's holes through it")
+        self.jaw_drill.setChecked(jaw.drill_plate_holes)
+        self.jaw_drill.toggled.connect(lambda on: jaw.set("drill_plate_holes", bool(on)))
+        form.addRow(self.jaw_drill)
+        self.jaw_screws = QSpinBox()
+        self.jaw_screws.setRange(0, 3)
+        self.jaw_screws.setValue(int(jaw.screws_per_end))
+        self.jaw_screws.setToolTip("Monocortical 2.0 mm screws holding it to each end of the jaw that stays.")
+        self.jaw_screws.valueChanged.connect(lambda value: jaw.set("screws_per_end", int(value)))
+        form.addRow("Screws per kept end", self.jaw_screws)
+        self.jaw_make = QPushButton("Make and check the jaw's guide")
+        self.jaw_make.clicked.connect(lambda _c=False: jaw.make())
+        form.addRow(self.jaw_make)
+        self.jaw_report = QLabel("")
+        self.jaw_report.setWordWrap(True)
+        self.jaw_report.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        form.addRow(self.jaw_report)
+        return options
+
+    def _show_jaw_guide(self) -> None:
+        jaw = self.session.jaw_guide
+        self.jaw_cut.setEnabled(jaw.blade_id == "custom")
+        lines = jaw.lines()
+        if not lines:
+            self.jaw_report.setText("")
+            return
+        head = "Checked in use: it seats, lifts off and guides as planned." if jaw.ok else (
+            "Following its use found a fault: read on before printing."
+        )
+        self.jaw_report.setText("\n".join([head, *lines]))
         self.refresh()
 
     def _strength_options(self, session) -> QWidget:
@@ -1751,11 +1838,14 @@ class ExportPanel(QWidget):
             "bends": session.plate_plan is not None,
             "steps": bool(session.steps),
             "resection": session.report is not None,
+            "jaw-guide": bool(session.planes) and session.frames is not None,
             "fibula-guide": session.fibula.plan is not None,
             "fibula-pieces": session.fibula.plan is not None,
         }
         for key, button in self.buttons.items():
             button.setEnabled(ready[key])
+        self.jaw_make.setEnabled(ready["jaw-guide"])
+        self.jaw_cut.setEnabled(session.jaw_guide.blade_id == "custom")
         head = session.guide_head or session.bending_kit.head
         three_point = head.kind == "three_point"
         for name, spin in self.head_spins.items():

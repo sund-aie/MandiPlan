@@ -1630,3 +1630,39 @@ def test_an_executed_cut_leaves_the_view_and_is_not_moved_by_a_touch(window):
         assert all(widget.GetEnabled() for widget in view._plane_widgets), "back to adjust after an undo"
     finally:
         session.clear_planes()
+
+
+def test_the_jaws_own_guide_is_made_checked_shown_and_exported(window, monkeypatch, tmp_path):
+    """Made from the export panel for the resection's cuts, checked in use, shown
+    on the jaw, written out with the disclaimer, and dropped when a cut moves."""
+    from mandiplan.geometry.jaw_guide import NOT_TRACED
+
+    session = window.session
+    jaw = session.jaw_guide
+    _with_a_cut(session, at=0.35, wide=20.0)
+    panel = window.export_panel
+    assert panel.buttons["jaw-guide"].isEnabled() and panel.jaw_make.isEnabled()
+    panel.jaw_make.click()
+    assert jaw.parts, "the guide was not made"
+    assert jaw.ok, jaw.lines()
+    lines = jaw.lines()
+    assert NOT_TRACED in lines
+    assert any("between the jaw's kept ends" in line for line in lines)
+    assert "Checked in use" in panel.jaw_report.text()
+    assert window.view3d.jaw_guide_actor.GetVisibility()
+    monkeypatch.setattr(window, "_save_path", lambda *a: str(tmp_path / "jaw-guide.stl"))
+    window.export_item("jaw-guide")
+    assert (tmp_path / "jaw-guide.stl").stat().st_size > 10_000
+    table = (tmp_path / "jaw-guide.csv").read_text().splitlines()
+    assert table[0] == f"# {DISCLAIMER}"
+    assert sum(row.startswith("cut,") for row in table) == 2
+    # A setting or a moved cut drops the guide made.
+    panel.jaw_join.setCurrentIndex(panel.jaw_join.findData("apart"))
+    panel.jaw_join.activated.emit(panel.jaw_join.currentIndex())
+    assert jaw.join == "apart" and not jaw.parts
+    assert not window.view3d.jaw_guide_actor.GetVisibility()
+    jaw.make()
+    assert len(jaw.parts) == 2 and jaw.ok, jaw.lines()
+    _with_a_cut(session, at=0.4, wide=20.0)
+    assert not jaw.parts and jaw.lines() == []
+    jaw.set("join", "bar")

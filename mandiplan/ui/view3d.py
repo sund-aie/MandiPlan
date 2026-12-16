@@ -199,6 +199,7 @@ class View3D(QWidget):
         session.reconstruction_changed.connect(self.refresh_reconstruction)
         session.reconstruction_edited.connect(self.render)
         session.fibula.changed.connect(self.refresh_fibula)
+        session.jaw_guide.changed.connect(self.refresh_jaw_guide)
         session.fibula.leg_view_changed.connect(self.refresh_leg_view)
 
     def start(self) -> None:
@@ -448,6 +449,16 @@ class View3D(QWidget):
         self.fibula_pieces_actor.GetProperty().SetSpecular(0.2)
         self.fibula_pieces_actor.VisibilityOff()
         self.renderer.AddActor(self.fibula_pieces_actor)
+        # The guide for the jaw's own cuts, on the whole jaw.
+        self.jaw_guide_mapper = vtk.vtkPolyDataMapper()
+        self.jaw_guide_mapper.SetInputData(empty_polydata())
+        self.jaw_guide_mapper.ScalarVisibilityOff()
+        self.jaw_guide_actor = vtk.vtkActor()
+        self.jaw_guide_actor.SetMapper(self.jaw_guide_mapper)
+        self.jaw_guide_actor.GetProperty().SetColor(0.45, 0.6, 0.8)
+        self.jaw_guide_actor.GetProperty().SetSpecular(0.2)
+        self.jaw_guide_actor.VisibilityOff()
+        self.renderer.AddActor(self.jaw_guide_actor)
         self.leg_bone_mapper = vtk.vtkPolyDataMapper()
         self.leg_bone_mapper.SetInputData(empty_polydata())
         self.leg_bone_mapper.ScalarVisibilityOff()
@@ -684,7 +695,7 @@ class View3D(QWidget):
         hidden = [
             self.bone_actor, self.fragment_actor, self.graft_actor, self.plate_actor,
             self.node_actor, self.advice_actor, self.marking_actor, self.screw_actor,
-            self.verdict_actor, self.arch_actor, self.fibula_pieces_actor,
+            self.verdict_actor, self.arch_actor, self.fibula_pieces_actor, self.jaw_guide_actor,
         ]
         if preview is None:
             self.guide_actor.VisibilityOff()
@@ -733,7 +744,7 @@ class View3D(QWidget):
         return [
             self.bone_actor, self.fragment_actor, self.graft_actor, self.plate_actor,
             self.node_actor, self.advice_actor, self.marking_actor, self.screw_actor,
-            self.verdict_actor, self.arch_actor, self.fibula_pieces_actor,
+            self.verdict_actor, self.arch_actor, self.fibula_pieces_actor, self.jaw_guide_actor,
         ]
 
     def _leg_actors(self) -> list:
@@ -754,6 +765,15 @@ class View3D(QWidget):
         self.graft_actor.GetProperty().SetOpacity(0.35 if mesh is not None else 1.0)
         if self._leg_view_shown:
             self._fill_leg_view()
+        self.render()
+
+    def refresh_jaw_guide(self) -> None:
+        """The jaw's guide where it goes on the jaw, once it is made."""
+        mesh = self.session.jaw_guide.mesh()
+        self.jaw_guide_mapper.SetInputData(mesh if mesh is not None else empty_polydata())
+        self.jaw_guide_actor.SetVisibility(
+            mesh is not None and not self._leg_view_shown and not self._guide_view_shown
+        )
         self.render()
 
     def _fill_leg_view(self) -> None:

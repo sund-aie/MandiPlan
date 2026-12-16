@@ -689,9 +689,10 @@ mm with the guide lateral and 98 mm anterior; a body defect on a real jaw tried,
 
 **7 · Export.** Every file in one place: the reconstructed jaw, the mirrored
 segment alone, the resected segment, the bent plate, the bend keys, the bend
-table, the bench steps, the resection summary, the fibula cutting guide with
-its cut list, and the fibula's pieces where they go in the jaw. Every STL
-carries the attribution; every table carries the disclaimer.
+table, the bench steps, the resection summary, the jaw's own cutting guide with
+its table, the fibula cutting guide with its cut list, and the fibula's pieces
+where they go in the jaw. Every STL carries the attribution; every table
+carries the disclaimer.
 
 ### The plate's course, and cutting off the excess
 
@@ -893,6 +894,49 @@ head, so measure yours: post diameter, how far apart the lobes are, the arch's h
 radius, and how wide it opens. A key's faces and pins do not depend on them. How it sits
 in the head does.
 
+### The jaw's own cutting guide
+
+**7 · Export → Jaw cutting guide** makes a guide for the jaw's two cuts, so that the
+resection takes exactly the bone the fibula's pieces are cut to fill: it cuts at the same
+planes the fibula plan's chain of pieces ends on. *The jaw's guide*, on the same page, sets
+it up:
+
+- *Saw blade* and *Slot play per side* size the slots, from the same list of blades as the
+  fibula's guide.
+- *Two cuts*: one piece joined by a bar standing clear of the bone removed (the default),
+  one piece seated on that bone too, or a piece for each cut. Joined guides put the cuts
+  nearer the plan in cadavers (0.7 mm against 2.1 mm, Weijs 2025).
+- *Drill the bent plate's holes through it*: up to three of the plate's holes in each end of
+  the jaw that stays, those the plan screws, nearest the cut first, through sleeves coaxial
+  with the bent plate's holes. They are drilled before any cut; put back in them, the plate
+  holds the jaw's ends where they were, with the fibula's pieces between them.
+- *Screws per kept end*: monocortical 2.0 × 5 mm screws that hold it while cutting, off the
+  plate's footprint.
+
+Each slot's wall on the side of the jaw that stays lies on the planned cut, so the saw's kerf
+comes out of the bone removed; the report says to plan the cut at the margin plus the kerf.
+The slots run from under the lower border to over the top of the bone, open at the top, in
+towers 10 mm over the shell. The shell sits on the jaw's outer face and runs under its lower
+border, 0.3 mm off the bone (0.6 mm under the border) and 3 mm thick, and nothing of it lies
+behind the bone seen the way it comes off.
+
+*Make and check the jaw's guide* builds it at printing resolution and follows its use on the
+bone: it is seated and lifted off, a blade is run down each slot, every plate hole is drilled
+and every screw driven, and it is pressed on to see how far it can still slide before its
+screws are in. The panel says what was found, and with a fibula plan it sets the chain's end
+faces against the cuts, in millimetres and degrees. A plate hole whose drill would come
+within 1.5 mm of its cut, or whose sleeve would catch on the bone as the guide comes off, is
+not drilled, and the panel says which and why. The export writes one STL per piece and a
+table of its cuts, drilled holes and screws, under what its check found.
+
+On BoneReconstructionPlanner's public head CT, for 62 mm of the front of the jaw, every way
+of joining it passes. It stands 0.31 to 0.38 mm off the bone at its closest and lifts
+straight off. Every slot spans the jaw's whole height, and none lets the saw into the jaw
+that stays. Four of the five plate holes it is to drill are drilled. The fibula's three
+pieces lie end to end from cut to cut. Pressed on, it could still slide 1.6 to 3.1 mm along
+that jaw before its screws are in (DECISIONS.md has the numbers and the faults that jaw
+found).
+
 ### Print a jaw for a smaller printer
 
 Select **7 · Export → Prepare mandible print kit**. Choose the separated or reconstructed
@@ -1047,6 +1091,20 @@ lateral face and the anterior, for oblique cuts and for ends leaning 77°; and
 one plans the spacing without the guide's room, so that a blade catches, to
 show the check finds it.
 
+**The jaw's own guide** is followed through its use on a phantom jaw, an elliptical bar
+26 mm high and 11 mm thick bent round a 40 mm arc, with a plate's holes along its outer
+face. The tests check:
+
+- each slot's kept wall on its cut, cutting the whole height and open above;
+- the kerf taken from the bone removed;
+- screws in the jaw that stays, off the plate;
+- the plate's holes in the kept ends drilled and the graft's left;
+- each way of joining the cuts, a single cut, and no plate;
+- the gap against the fibula's pieces;
+- what it refuses to make;
+- how far it can slide when pressed on: freely on a flat face and on the even phantom, and
+  held by a ridge.
+
 Guide and plate checks exercise the bent hole geometry and exported meshes.
 A geometric match in software does not certify the bend made with a physical
 kit or the dimensional accuracy or strength of a printed model.
@@ -1104,10 +1162,18 @@ plan a fibula graft from a leg CT, make and check its cutting guide, export.
   guide has not been printed or used. Its checks are geometry on the bone as the scan
   has it: they cannot show how the guide seats on bone with its soft tissue, or how a
   blade bends.
+- **The jaw's cutting guide has not been printed or used.** Besides the phantom, it has
+  been made on one real jaw, BoneReconstructionPlanner's public head CT. Its checks are
+  geometry on the bone as the scan shows it at the threshold, without periosteum or soft
+  tissue. Pressed on that jaw it could still slide 1.6 to 3.1 mm along the arch before it
+  met bone. That is of the order placed templates have been found off plan in patients, 3.1
+  to 3.8 mm on average (Weijs 2016). It is its screws, put in where it sits, that hold the
+  cuts. It does not trace the mandibular canal, the mental foramen or the roots.
 - The fibula's lateral side is taken as the patient's, as BoneReconstructionPlanner
   takes it. A leg turned out in the scanner turns it; *Turn about its line* corrects it.
-- Not planned yet: a cutting guide for the mandible, the skin paddle and its perforators, a fibula shaped for the
-  condyle, a double-barrel fibula.
+- Not planned yet: the skin paddle itself (the perforators the radiologist reports are checked
+  against the fibula's cuts, but no paddle is drawn), a fibula shaped for the condyle, a
+  double-barrel fibula.
 - The resins in reach of an Asiga printer (DentaGUIDE) are labelled for dental
   surgical guides; a guide for a bone saw is outside that labelling.
 - The automatic plate route knows the jaw's shape only. It does not see the

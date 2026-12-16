@@ -38,6 +38,7 @@ from ..exporting import (
     write_surface_stl,
     write_bending_guide,
     write_fibula_guide,
+    write_jaw_guide,
     write_fibula_pieces,
 )
 from ..geometry import cpr
@@ -910,9 +911,32 @@ class MainWindow(QMainWindow):
             "bends": self.export_bend_csv,
             "steps": self.export_steps_csv,
             "resection": self.export_resection_csv,
+            "jaw-guide": self.export_jaw_guide,
             "fibula-guide": self.export_fibula_guide,
             "fibula-pieces": self.export_fibula_pieces,
         }[key]()
+
+    def export_jaw_guide(self) -> None:
+        """Export the guide for the jaw's cuts, checked in use, and its table."""
+        jaw = self.session.jaw_guide
+        if not self.session.planes:
+            self.show_message("Place the resection's cuts first.")
+            return
+        path = self._save_path("Export jaw cutting guide", "STL files (*.stl)", "jaw-cutting-guide.stl")
+        if not path:
+            return
+        self.set_busy(True)
+        try:
+            stls, table = write_jaw_guide(path, jaw)
+        except (ValueError, OSError) as error:
+            self.show_message(f"Could not export the jaw's guide: {error}")
+            return
+        finally:
+            self.set_busy(False)
+        self.session.note_export("jaw guide")
+        verdict = "checked in use" if jaw.ok else "with a fault the check found"
+        names = " and ".join(str(stl) for stl in stls)
+        self.show_message(f"Jaw guide ({verdict}) written to {names}; its table in {table.name}")
 
     def export_fibula_guide(self) -> None:
         """Export the fibula cutting guide, checked in use, and its cut list."""
