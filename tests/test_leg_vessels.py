@@ -10,13 +10,19 @@ import pytest
 from make_leg_phantom import LegSpec, _section_distance, fibula_radius, make_leg_phantom
 from mandiplan.geometry.fibula import find_fibulae
 from mandiplan.geometry.leg_vessels import (
+    BONE_REACH_MM,
+    MIN_RUN_MM,
+    SEARCH_MM,
     Perforator,
+    _follow,
+    _Spot,
     arteries_report,
     find_leg_arteries,
     pedicle_mm,
     perforator_point,
     perforator_report,
 )
+from mandiplan.geometry.volume import Volume
 
 ANGIOGRAM = dict(artery_hu=320.0, noise_hu=30.0)
 
@@ -128,6 +134,73 @@ def test_a_blocked_stretch_is_said_and_the_artery_followed_on_past_it():
     assert peroneal.low_s < 40.0 and peroneal.high_s > 250.0
     _, warnings = arteries_report(found)
     assert any(w.startswith("The peroneal artery is not seen for") for w in warnings)
+
+
+def _leg_with_a_long_tibia(artery_xy, length_mm: float = 200.0) -> Volume:
+    """A straight right leg (patient right is -x, the back +y) whose tibia's
+    section is long, as it is towards the ankle: an ellipse 38 mm by 18,
+    its long axis inwards and back; the fibula behind it on its outer side;
+    and one artery with contrast in it at ``artery_xy``, 1.5 mm in radius."""
+    x = np.arange(-40.0, 76.0)
+    y = np.arange(-35.0, 71.0)
+    xx, yy = np.meshgrid(x, y)
+    long_way = np.array([0.888, 0.459])
+    along, across = xx * long_way[0] + yy * long_way[1], -xx * long_way[1] + yy * long_way[0]
+    tibia = np.hypot(along / 19.0, across / 9.0)
+    fibula = np.hypot(xx + 15.0, yy - 29.0)
+    artery = np.hypot(xx - artery_xy[0], yy - artery_xy[1])
+    section = np.full(xx.shape, -1000.0)
+    section[np.hypot((xx - 10.0) / 62.0, (yy - 15.0) / 52.0) < 1.0] = 40.0
+    section[artery <= 1.5] = 320.0
+    section[(tibia <= 1.0) | (fibula <= 7.0)] = 1200.0
+    nz = int(length_mm / 2.0) + 1
+    rng = np.random.default_rng(3)
+    array = (section[None] + rng.normal(0.0, 30.0, size=(nz,) + section.shape)).astype(np.float32)
+    return Volume(array=array, spacing=np.array([1.0, 1.0, 2.0]), origin=np.array([x[0], y[0], 0.0]))
+
+
+def test_an_artery_far_from_the_tibias_centre_but_near_its_surface_is_followed():
+    # Towards the ankle the posterior tibial artery runs behind the tibia's
+    # inner side, further from its centre than from the line between the bones'
+    # centres arteries are looked for within, but as near its surface as higher
+    # up. On a real angiogram it was up to 37 mm from the tibia's centre and 23 mm
+    # from its surface; here 39 mm and 20 mm.
+    artery_xy = 39.0 * np.array([0.888, 0.459])
+    volume = _leg_with_a_long_tibia(artery_xy)
+    (fibula,) = find_fibulae(volume)
+    assert fibula.side == "right"
+    t, f = fibula.tibia_points[len(fibula.tibia_points) // 2][:2], fibula.point_at(0.5 * fibula.length_mm)[:2]
+    d = f - t
+    along = float(np.clip((artery_xy - t) @ d / (d @ d), 0.0, 1.0))
+    assert np.linalg.norm(artery_xy - (t + along * d)) > SEARCH_MM + 1.5 + 1.0
+    found = find_leg_arteries(volume, fibula, 200.0, 150.0)
+    artery = found.arteries["posterior tibial"]
+    assert artery.extent_mm > 0.9 * fibula.length_mm and not artery.gaps
+    assert np.max(np.hypot(*(artery.points[:, :2] - artery_xy).T)) < 1.0
+    assert np.median(artery.from_tibia_mm) < BONE_REACH_MM - 1.5 - 1.0
+
+
+def test_a_branch_meeting_an_artery_does_not_take_it_over():
+    # The spots of a posterior tibial artery and of a branch meeting it from
+    # inside, as a real angiogram gave them, 2 mm apart up the leg (mm, from the
+    # tibia's centre). Where the branch meets the artery the two are one spot,
+    # wider and off the artery's line; above it, the artery's spot is nearer
+    # where the branch was heading than where the artery was.
+    def spot(x, y):
+        return _Spot(x=x, y=y, area_mm2=5.0, peak_hu=320.0, from_fibula_mm=20.0, from_tibia_mm=12.0)
+
+    levels = np.arange(0.0, 131.0, 2.0)
+    artery = {z: (5.5, 22.2) for z in levels if z <= 106.0}
+    artery.update({108.0: (6.7, 22.2), 110.0: (5.0, 22.0), 112.0: (4.4, 22.0)})
+    artery.update({z: (4.0, 22.1) for z in levels if z >= 114.0})
+    branch = {102.0: (24.5, 19.7), 104.0: (14.3, 20.0), 106.0: (11.8, 20.6)}
+    rows = [[spot(*artery[z])] + ([spot(*branch[z])] if z in branch else []) for z in levels]
+    runs = _follow(levels, rows)
+    longest = max(runs, key=lambda run: run[-1][0] - run[0][0])
+    assert longest[0][0] == 0.0 and longest[-1][0] == 130.0
+    assert [(s.x, s.y) for _, s in longest] == [artery[z] for z in levels]
+    # The branch ends where it meets the artery, too short to be taken for one.
+    assert all(run[-1][0] - run[0][0] < MIN_RUN_MM for run in runs if run is not longest)
 
 
 def test_what_is_followed_below_what_contrast_makes_is_said_to_be_dim():

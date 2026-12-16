@@ -64,6 +64,11 @@ BONE_MARGIN_MM = 1.0
 #: Arteries are looked for this close to the line between the bones' centres, mm:
 #: the calf's three run between and behind the bones, the skin's veins further out.
 SEARCH_MM = 35.0
+#: And this close to either bone's surface, mm. Towards the ankle the tibia's
+#: section is no circle, and the posterior tibial artery runs behind its inner
+#: side: on the first real angiogram, up to 37 mm from the tibia's centre but
+#: no more than 23 mm from its surface, no further from it than mid-calf.
+BONE_REACH_MM = 25.0
 #: From one slab to the next an artery's centre moves no more than this beyond
 #: where its course was heading, mm, and half the distance between the slabs more.
 TRACK_STEP_MM = 2.0
@@ -228,7 +233,11 @@ class _Filters:
         self.dilate = sitk.BinaryDilateImageFilter()
         self.dilate.SetKernelRadius(max(1, int(round(BONE_MARGIN_MM / pixel))))
         self.dilate.SetForegroundValue(1)
-        for f in (self.smooth, self.label, self.fill, self.dilate):
+        self.distance_map = sitk.SignedMaurerDistanceMapImageFilter()
+        self.distance_map.SetUseImageSpacing(True)
+        self.distance_map.SetSquaredDistance(False)
+        self.distance_map.SetInsideIsPositive(False)
+        for f in (self.smooth, self.label, self.fill, self.dilate, self.distance_map):
             f.SetNumberOfThreads(1)
 
     def image(self, array, spacing, origin):
@@ -240,6 +249,11 @@ class _Filters:
     def labels(self, mask, spacing, origin) -> np.ndarray:
         image = self.image(mask.astype(np.uint8), spacing, origin)
         return self.sitk.GetArrayFromImage(self.label.Execute(image))
+
+    def distance(self, mask, spacing, origin) -> np.ndarray:
+        """Each pixel's distance from ``mask``, mm: below 0 inside it."""
+        image = self.image(mask.astype(np.uint8), spacing, origin)
+        return self.sitk.GetArrayFromImage(self.distance_map.Execute(image))
 
 
 @dataclass
@@ -262,8 +276,13 @@ def _spots(volume, fibula, z: float, bone_threshold: float, contrast_hu: float, 
     nz, ny, nx = array.shape
     f = _at_z(fibula.points, z)[:2]
     t = _at_z(fibula.tibia_points, z)[:2] if len(fibula.tibia_points) else f
-    lo = np.minimum(f, t) - (SEARCH_MM + 5.0)
-    hi = np.maximum(f, t) + (SEARCH_MM + 5.0)
+    fibula_radius = _radius_at(fibula.points, fibula.radius_mm, z)
+    tibia_radius = _radius_at(fibula.tibia_points, fibula.tibia_radius_mm, z)
+    # Wide enough for the reach past a bone whose section is half as long again
+    # as a circle's of its area.
+    margin = max(SEARCH_MM, BONE_REACH_MM + 1.5 * max(fibula_radius, tibia_radius, 10.0)) + 5.0
+    lo = np.minimum(f, t) - margin
+    hi = np.maximum(f, t) + margin
     c0, c1 = max(int(np.floor((lo[0] - ox) / sx)), 0), min(int(np.ceil((hi[0] - ox) / sx)) + 1, nx)
     r0, r1 = max(int(np.floor((lo[1] - oy) / sy)), 0), min(int(np.ceil((hi[1] - oy) / sy)) + 1, ny)
     if c1 - c0 < 4 or r1 - r0 < 4:
@@ -290,13 +309,17 @@ def _spots(volume, fibula, z: float, bone_threshold: float, contrast_hu: float, 
     keep_out = filters.sitk.GetArrayFromImage(
         filters.dilate.Execute(filters.image((bone > 0).astype(np.uint8), (sx, sy), corner))
     ) > 0
-    fibula_px = _piece_at(bones, cols, rows, f)
-    tibia_px = _piece_at(bones, cols, rows, t)
-    fibula_radius = _radius_at(fibula.points, fibula.radius_mm, z)
-    tibia_radius = _radius_at(fibula.tibia_points, fibula.tibia_radius_mm, z)
+    fibula_label = _label_at(bones, cols, rows, f)
+    tibia_label = _label_at(bones, cols, rows, t)
+    fibula_px = _pixels(bones, cols, rows, fibula_label)
+    tibia_px = _pixels(bones, cols, rows, tibia_label)
 
-    # The bright spots outside them, near the line between the bones.
+    # The bright spots outside them, near the line between the bones or near
+    # either bone's surface.
     near = _from_segment(cols, rows, t, f) <= SEARCH_MM
+    own = [label for label in (fibula_label, tibia_label) if label > 0]
+    if own:
+        near |= filters.distance(np.isin(bones, own), (sx, sy), corner) <= BONE_REACH_MM
     lumen = (smooth > contrast_hu) & ~keep_out & near
     if not lumen.any():
         return []
@@ -334,17 +357,21 @@ def _spots(volume, fibula, z: float, bone_threshold: float, contrast_hu: float, 
     return spots
 
 
-def _piece_at(bones: np.ndarray, cols: np.ndarray, rows: np.ndarray, centre) -> np.ndarray:
-    """The pixels, (M, 2) in mm, of the piece of bone the centre ``centre`` is in
-    or nearest, within 10 mm."""
+def _label_at(bones: np.ndarray, cols: np.ndarray, rows: np.ndarray, centre) -> int:
+    """The piece of bone the centre ``centre`` is in or nearest, within 10 mm:
+    its label, or 0."""
     if not bones.any():
-        return np.zeros((0, 2))
+        return 0
     d = np.hypot(cols - centre[0], rows - centre[1])
-    inside = bones > 0
-    nearest = np.unravel_index(np.argmin(np.where(inside, d, np.inf)), d.shape)
-    if d[nearest] > 10.0:
+    nearest = np.unravel_index(np.argmin(np.where(bones > 0, d, np.inf)), d.shape)
+    return int(bones[nearest]) if d[nearest] <= 10.0 else 0
+
+
+def _pixels(bones: np.ndarray, cols: np.ndarray, rows: np.ndarray, label: int) -> np.ndarray:
+    """The pixels, (M, 2) in mm, of the piece of bone ``label``."""
+    if label <= 0:
         return np.zeros((0, 2))
-    mine = bones == bones[nearest]
+    mine = bones == label
     return np.column_stack([cols[mine], rows[mine]])
 
 
@@ -400,7 +427,11 @@ def _follow(levels, rows) -> list[list]:
                 if d <= reach:
                     pairs.append((d, i, j))
         matched, taken = set(), set()
-        for _, i, j in sorted(pairs):
+        # A run already followed as far as an artery is taken for keeps its
+        # spot against a newer one heading for it: where a branch meets an
+        # artery, the artery goes on.
+        followed = [run[-1][0] - run[0][0] >= MIN_RUN_MM for run in active]
+        for _, i, j in sorted(pairs, key=lambda pair: (not followed[pair[1]], pair[0])):
             if i in matched or j in taken:
                 continue
             active[i].append((float(z), spots[j]))

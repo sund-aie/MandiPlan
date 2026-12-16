@@ -39,8 +39,11 @@ FIBULA_AREA_MM2 = (25.0, 900.0)
 TIBIA_MIN_AREA_MM2 = 150.0
 #: The fibula lies beside the tibia, its centre this far from the tibia's, mm.
 TIBIA_FIBULA_MM = (8.0, 60.0)
-#: From one slice to the next a section's centre moves no more than this, mm.
+#: From one slice to the next a section's centre moves no more than this, mm,
+#: and twice the slices' spacing more.
 TRACK_STEP_MM = 6.0
+#: The tibia's centre, where it is followed past a larger piece of bone.
+TIBIA_STEP_MM = 10.0
 #: Slices without a fibula this long still belong to one run, mm.
 GAP_MM = 8.0
 #: The shortest run that is a fibula, mm.
@@ -169,24 +172,31 @@ def _legs(xs: np.ndarray) -> list[float]:
     return [float(np.median(xs[xs < middle])), float(np.median(xs[xs >= middle]))]
 
 
+def _beside(mine, tibia) -> list:
+    """The pieces of a fibula's size beside the tibia ``tibia``, (area, centre)."""
+    area, centre = tibia
+    return [
+        p for p in mine
+        if p[1] is not centre and FIBULA_AREA_MM2[0] <= p[0] <= FIBULA_AREA_MM2[1]
+        and TIBIA_FIBULA_MM[0] <= np.linalg.norm(p[1] - centre) <= TIBIA_FIBULA_MM[1]
+        and p[0] < area
+    ]
+
+
 def _track(slices, centre_x: float, legs: list[float], sz: float) -> Fibula | None:
     """The fibula of the leg whose tibia is at ``centre_x``, slice by slice."""
     others = [x for x in legs if x != centre_x]
+    mines = []  # (z, this leg's pieces)
     rows = []  # (z, tibia centre, fibula candidates, tibia area)
     for z, pieces in slices:
         mine = [p for p in pieces if not others or abs(p[1][0] - centre_x) < abs(p[1][0] - others[0])]
         if not mine:
             continue
+        mines.append((z, mine))
         area, tibia = max(mine, key=lambda p: p[0])
         if area < TIBIA_MIN_AREA_MM2:
             continue
-        candidates = [
-            p for p in mine
-            if p[1] is not tibia and FIBULA_AREA_MM2[0] <= p[0] <= FIBULA_AREA_MM2[1]
-            and TIBIA_FIBULA_MM[0] <= np.linalg.norm(p[1] - tibia) <= TIBIA_FIBULA_MM[1]
-            and p[0] < area
-        ]
-        rows.append((z, tibia, candidates or None, area))
+        rows.append((z, tibia, _beside(mine, (area, tibia)) or None, area))
     if not rows:
         return None
     # The run of slices with a fibula in them, following its centre from slice to slice.
@@ -215,6 +225,8 @@ def _track(slices, centre_x: float, legs: list[float], sz: float) -> Fibula | No
     if current:
         runs.append(current)
     run = max(runs, key=lambda r: r[-1][0] - r[0][0]) if runs else []
+    if run:
+        run = _extend(run, mines, sz)
     if not run or run[-1][0] - run[0][0] < MIN_LENGTH_MM:
         return None
     z = np.array([r[0] for r in run])
@@ -240,6 +252,42 @@ def _track(slices, centre_x: float, legs: list[float], sz: float) -> Fibula | No
         side=side, points=centres, s=s, radius_mm=radius, lateral=lateral,
         away_from_tibia=away, tibia_points=tibiae, tibia_radius_mm=tibia_radius,
     )
+
+
+def _extend(run: list, mines: list, sz: float) -> list:
+    """``run`` carried on past its ends, the tibia followed from slice to slice
+    and not taken for the largest piece of bone on the leg's side: beside a leg
+    rest or a splint as bright as bone at the threshold, and larger than a
+    tibia, the largest piece is not the leg's. It ends as a run does, where its
+    fibula is not seen for ``GAP_MM`` or jumps."""
+    run = sorted(run, key=lambda r: r[0])
+    mines = sorted(mines, key=lambda m: m[0])
+    step = TIBIA_STEP_MM + 2.0 * abs(sz)
+    reach = TRACK_STEP_MM + 2.0 * abs(sz)
+
+    def walk(slices, end) -> list:
+        last_z, tibia, fibula = end[0], end[1], end[2]
+        out = []
+        for z, mine in slices:
+            if abs(z - last_z) > GAP_MM:
+                break
+            near = [p for p in mine if p[0] >= TIBIA_MIN_AREA_MM2 and np.linalg.norm(p[1] - tibia) <= step]
+            if not near:
+                continue
+            here = max(near, key=lambda p: p[0])
+            beside = _beside(mine, here)
+            if not beside:
+                continue
+            pick = min(beside, key=lambda p: np.linalg.norm(p[1] - fibula))
+            if np.linalg.norm(pick[1] - fibula) > reach:
+                break
+            out.append((z, here[1], pick[1], pick[0], here[0]))
+            last_z, tibia, fibula = z, here[1], pick[1]
+        return out
+
+    down = walk([m for m in reversed(mines) if m[0] < run[0][0]], run[0])
+    up = walk([m for m in mines if m[0] > run[-1][0]], run[-1])
+    return down[::-1] + run + up
 
 
 def _smooth(points: np.ndarray, sigma: float) -> np.ndarray:

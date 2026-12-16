@@ -114,3 +114,22 @@ def test_the_fibula_surface_leaves_the_tibia_out():
     mass.Update()
     # A shaft of about 7 mm equivalent radius, wider at its ends: some 60 to 80 cm3.
     assert 50_000.0 < mass.GetVolume() < 90_000.0
+
+
+@pytest.mark.parametrize("side", ["right", "both"])
+def test_a_leg_rest_larger_than_the_tibia_is_not_taken_for_it(side):
+    # A leg rest under the calves, as bright as bone at the threshold and larger
+    # than a tibia, from below the ankle to 120 mm up: the largest piece of bone
+    # on the leg's side there is not its tibia, and the fibula beside the tibia
+    # is followed on down past it to the ankle.
+    spec = LegSpec(side=side, rest_hu=400.0, noise_hu=30.0)
+    found = find_fibulae(make_leg_phantom(spec))
+    assert sorted(f.side for f in found) == sorted(spec.sides())
+    low, _ = spec.fibula_tip_z()
+    for fibula in found:
+        assert _off_axis_mm(spec, fibula) < 0.5
+        assert low - 0.5 <= fibula.distal_end[2] <= low + 8.0
+        assert fibula.length_mm > spec.fibula_length_mm - 15.0
+        # The tibia it was found beside is the tibia, all the way down.
+        off = [np.hypot(*(p[:2] - spec.tibia_centre(fibula.side, p[2]))) for p in fibula.tibia_points]
+        assert max(off) < 3.0

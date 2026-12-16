@@ -13,7 +13,9 @@ Hounsfield units as a CT angiogram of the leg would give them:
 - with ``artery_hu`` set, the calf's three arteries filled with contrast, as a
   CT angiogram shows them: the peroneal beside the back of the fibula, leaving
   the trunk below the head; the posterior tibial behind the tibia, going on up
-  as the trunk; the anterior tibial in front of the membrane between the bones.
+  as the trunk; the anterior tibial in front of the membrane between the bones;
+- with ``rest_hu`` set, a leg rest under the calves, as bright as bone at the
+  threshold and larger in section than a tibia, as one was in a real angiogram.
 
 The fibula lies lateral to the tibia: towards the patient's right (-x in LPS)
 for a right leg, left (+x) for a left one. ``side="both"`` puts both legs in
@@ -44,6 +46,9 @@ CORTEX_HU = 1400.0
 MARROW_HU = 250.0
 #: The arteries a CT angiogram of the calf shows, and the trunk two of them leave.
 ARTERIES = ("peroneal", "anterior tibial", "posterior tibial", "trunk")
+#: The leg rest lies this far behind the legs' soft tissue, and is this thick, mm.
+REST_GAP_MM = 30.0
+REST_THICK_MM = 20.0
 
 
 @dataclass(frozen=True)
@@ -91,6 +96,10 @@ class LegSpec:
     #: A stretch of the peroneal artery with no contrast in it, (from, to) mm up
     #: from the fibula's distal tip: a blockage.
     peroneal_blocked_mm: tuple[float, float] | None = None
+    #: A leg rest's HU, from below the ankle up to ``rest_top_mm`` above the
+    #: fibula's distal tip. At 0 there is none.
+    rest_hu: float = 0.0
+    rest_top_mm: float = 120.0
     ramp_mm: float = 1.0
     noise_hu: float = 0.0
     seed: int = 3
@@ -181,6 +190,15 @@ class LegSpec:
             "trunk": self.trunk_radius_mm,
         }[name]
 
+    def rest_box(self) -> tuple[float, float, float, float]:
+        """The leg rest's section, (x0, x1, y0, y1) mm: behind the legs' soft
+        tissue, across them, and nearer the right leg's side than the left's."""
+        middles = [0.5 * (self.fibula_centre(side) + self.tibia_centre(side)) for side in self.sides()]
+        back = max(m[1] for m in middles) + 40.0
+        x0 = min(m[0] for m in middles) - 55.0
+        x1 = max(m[0] for m in middles) + 15.0
+        return x0, x1, back + REST_GAP_MM, back + REST_GAP_MM + REST_THICK_MM
+
     def bounds(self) -> tuple[np.ndarray, np.ndarray]:
         top = self.fibula_length_mm + 45.0
         points = [
@@ -191,6 +209,9 @@ class LegSpec:
         ]
         lo = np.min(points, axis=0) - 55.0
         hi = np.max(points, axis=0) + 55.0
+        if self.rest_hu > 0.0:
+            x0, x1, _, y1 = self.rest_box()
+            lo[0], hi[0], hi[1] = min(lo[0], x0 - 5.0), max(hi[0], x1 + 5.0), max(hi[1], y1 + 5.0)
         return (np.array([lo[0], lo[1], -40.0]), np.array([hi[0], hi[1], top]))
 
 
@@ -240,8 +261,13 @@ def make_leg_phantom(spec: LegSpec = LegSpec()) -> Volume:
     ramp = spec.ramp_mm
     # Along the leaning axis the bones' sections are a little longer in z.
     along = float(np.cos(np.radians(spec.tilt_deg)))
+    if spec.rest_hu > 0.0:
+        x0, x1, y0, y1 = spec.rest_box()
+        rest = (xx >= x0) & (xx <= x1) & (yy >= y0) & (yy <= y1)
     for k, zk in enumerate(z):
         value = np.full(xx.shape, AIR_HU, dtype=np.float64)
+        if spec.rest_hu > 0.0 and zk <= spec.rest_top_mm:
+            value[rest] = spec.rest_hu
         for side in spec.sides():
             f, t = spec.fibula_centre(side, zk), spec.tibia_centre(side, zk)
             middle = 0.5 * (f + t)

@@ -638,6 +638,22 @@ The table gives each piece's length, where its lower end is up the fibula, how
 its two cuts lean, and the angle of its joint. *Show the leg* puts the jaw away
 and shows the fibula with its cuts and pieces where they lie in the leg.
 
+In a CT angiogram the calf's three arteries are followed by their contrast. This is
+plain image processing; nothing is trained. They are named by where they lie round the two
+bones:
+
+- the anterior tibial, in front of the membrane between the bones;
+- the peroneal, behind it beside the fibula;
+- the posterior tibial, behind it nearer the tibia.
+
+*Arteries from* sets the contrast threshold, 150 HU by default. In a plain CT nothing is
+followed, and the panel says so. It gives where the peroneal leaves the trunk, how far it
+runs from the bone, and the pedicle the plan leaves. It warns of a tibial artery that stops
+short of the ankle, of stretches where an artery is not seen, and of anything followed too
+dim to be contrast. Perforators are entered where the radiologist reports them and checked
+against the cuts. The app follows the arteries as a guide. Tick *The radiologist has
+confirmed this leg's runoff* once they have; the exported tables say whether it was ticked.
+
 **The cutting guide.** *Make the cutting guide* builds it on the fibula as the
 CT shows it, at printing resolution: a shell 0.3 mm off the bone and 3 mm thick,
 wrapped 120° round the face it sits on; a slot at each end of the graft and a
@@ -1091,6 +1107,25 @@ lateral face and the anterior, for oblique cuts and for ends leaning 77°; and
 one plans the spacing without the guide's room, so that a blade catches, to
 show the check finds it.
 
+**The calf's arteries** are followed on the leg phantom with contrast in its three arteries
+and in the trunk above the peroneal's origin. The tests check:
+
+- each artery followed and named, its median distance from its true line under 0.5 mm;
+- the peroneal's origin found within 10 mm;
+- a plain CT told from an angiogram;
+- a tibial artery that stops short warned of;
+- a blocked stretch said and followed past;
+- too dim a tube said;
+- the pedicle measured;
+- perforators checked against the cuts.
+
+The tracer has also been run on one real CT angiogram of both legs, which found three faults
+the phantom had not; see DECISIONS.md. Each now has its own test:
+
+- a leg rest larger than a tibia, which the fibula finder took for one;
+- an artery far from a long tibia's centre but near its surface;
+- a branch that took over the artery it met.
+
 **The jaw's own guide** is followed through its use on a phantom jaw, an elliptical bar
 26 mm high and 11 mm thick bent round a 40 mm arc, with a plate's holes along its outer
 face. The tests check:
@@ -1169,6 +1204,15 @@ plan a fibula graft from a leg CT, make and check its cutting guide, export.
   met bone. That is of the order placed templates have been found off plan in patients, 3.1
   to 3.8 mm on average (Weijs 2016). It is its screws, put in where it sits, that hold the
   cuts. It does not trace the mandibular canal, the mental foramen or the roots.
+- **The artery tracer has been run on one real CT angiogram**, besides the phantom: a
+  public runoff of both legs from The Cancer Imaging Archive. It found the three arteries in
+  each leg and the peroneal's origin in both. On that scan it still loses an artery where the
+  artery touches bone, because contrast that touches bone at the bone threshold is taken in
+  with the bone. It also loses one where the artery is dimmer than the contrast threshold.
+  Either way the app says the artery is not seen there, "narrowed or blocked there, or lying
+  against bone". It does
+  not judge narrowing, and it cannot see perforators as fine as the voxels or finer. The
+  runoff is the radiologist's to confirm.
 - The fibula's lateral side is taken as the patient's, as BoneReconstructionPlanner
   takes it. A leg turned out in the scanner turns it; *Turn about its line* corrects it.
 - Not planned yet: the skin paddle itself (the perforators the radiologist reports are checked

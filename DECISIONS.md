@@ -622,6 +622,53 @@ Where the peroneal artery is followed, the side of the pieces the vessels lie on
 taken from it, not from the anatomy's usual place. Each slab is read with SimpleITK filters on
 one thread: the slabs are small, and an app short of memory may be refused threads.
 
+### On a real angiogram
+
+The tracer was first built on the phantom. It was then run on a public CT angiogram of both
+legs from The Cancer Imaging Archive (case TCGA-DD-A4NF, series "AP Runoff 1.0 B31f", CC BY 3.0).
+The series has 1338 slices at 0.79 × 0.79 × 1.0 mm, which the app works on at 1.58 mm. That run
+found three faults the phantom had not:
+
+- **A leg rest was taken for the tibia.** Under the legs, from 95 mm above the ankle down,
+  lay a rest as bright as bone at the threshold, 2281 to 2627 mm² in section. It was nearer
+  the right leg than the left, and larger than the right tibia, so the finder took it for
+  that tibia. No fibula lay beside it, so the right fibula was lost 100 mm above its tip, at
+  231 mm of its 331. Every height up that leg was then measured from the wrong place. Now
+  the run is carried on past its ends by following the tibia from slice to slice, instead of
+  taking the largest piece on the leg's side. Both fibulae are now found whole, 331 mm each.
+- **The posterior tibial was looked for too near the line between the bones.** From 4 to
+  8 cm above the left ankle it ran behind the tibia's inner side. There it lay 35 to 37 mm from
+  the tibia's centre, beyond the 35 mm searched, but only 21 to 23 mm from the tibia's
+  surface, no further out than higher up the leg. It was lost for 42 mm, and the app warned, wrongly,
+  that the sole of the foot might be fed by the peroneal. Spots are now also looked for
+  within 25 mm of either bone's surface. That artery is now followed from the ankle to the
+  knee.
+- **A branch took over the posterior tibial.** On the right, a branch met that artery from
+  inside, and for one slab the two were one spot, off the artery's line. Above it, the
+  artery's next spot was nearer where the branch had been heading (1.8 mm) than where the
+  artery had (2.1 mm). The branch's run took it, and the artery's run ended 34 mm below the
+  peroneal's origin, so the origin was not found. Now a run already followed as far as an
+  artery is taken for (40 mm) keeps its spot against a newer one heading for it. The origin
+  is now found 70 mm below the head on the right and 66 mm on the left.
+
+Each fault has its own test: a phantom with a leg rest, a tibia whose section is long, and
+the two arteries' spots as the angiogram gave them.
+
+Two warnings remain on that scan, and the slices bear them out:
+
+- **The anterior tibial is not seen in the lowest 88 mm of the right leg and 80 mm of the
+  left.** Slices through those stretches show no contrast in front of the membrane, on either leg. The
+  app warns that the peroneal may feed the top of the foot, as it should; the runoff is the
+  radiologist's to confirm.
+- **The left peroneal is not seen for 12 mm, 231 to 243 mm up, and for 8 mm, 62 to 70 mm
+  up.** In the first stretch it lies against the fibula, and contrast touching bone at the
+  bone threshold is taken in with the bone. In the second it lies a few millimetres from the
+  bone but is dimmer than the 150 HU threshold. Just below, near where it is last seen, it
+  peaks at only 151 to 167 HU. The warning names both causes, narrowing and lying against
+  bone, and says to look at the scan.
+
+Both fibulae were found in 2 s, and each leg's arteries in 1 s.
+
 ## The jaw's own cutting guide
 
 A surgeon asked for a guide for the mandible, so that the resection takes exactly the bone the
